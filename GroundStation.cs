@@ -70,7 +70,6 @@ namespace DaleGhent.NINA.GroundStation {
             imageEventHandler.Start();
             DiscordWebhookEvents.Start();
             SlackEvents.Start();
-            MqttEvents.Start();
 
             if (string.IsNullOrEmpty(GroundStationConfig.NtfyShDefaultTopic)) {
                 GroundStationConfig.NtfyShDefaultTopic = profileService.ActiveProfile.Id.ToString()[..8].ToLower();
@@ -83,7 +82,6 @@ namespace DaleGhent.NINA.GroundStation {
         public override async Task Teardown() {
             DiscordWebhookEvents.Stop();
             SlackEvents.Stop();
-            MqttEvents.Stop();
             imageEventHandler.Stop();
             GroundStationConfig.Dispose();
 

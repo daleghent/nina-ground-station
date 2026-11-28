@@ -35,14 +35,15 @@ namespace DaleGhent.NINA.GroundStation.Slack {
             ImageService.Instance.ImageUpdatedEvent -= PostImageToSlack;
         }
 
-        private static void PostImageToSlack() {
-            if (!GroundStation.GroundStationConfig.SlackImageEventEnabled || string.IsNullOrEmpty(GroundStation.GroundStationConfig.SlackOAuthToken)) {
-                return;
-            }
+        internal static bool WantsImage(string imageType) =>
+            GroundStation.GroundStationConfig.SlackImageEventEnabled &&
+            GroundStation.GroundStationConfig.SlackImageTypesSelected.Split(',').Contains(imageType) &&
+            !string.IsNullOrEmpty(GroundStation.GroundStationConfig.SlackOAuthToken);
 
+        private static void PostImageToSlack() {
             var imageData = ImageService.Instance.Image;
 
-            if (!GroundStation.GroundStationConfig.SlackImageTypesSelected.Split(',').Contains(imageData.ImageMetaData.Image.ImageType.ToString())) {
+            if (!WantsImage(imageData.ImageMetaData.Image.ImageType)) {
                 return;
             }
 
