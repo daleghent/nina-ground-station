@@ -10,6 +10,9 @@
 
 #endregion "copyright"
 
+using DaleGhent.NINA.GroundStation.DiscordWebhook;
+using DaleGhent.NINA.GroundStation.Mqtt;
+using DaleGhent.NINA.GroundStation.Slack;
 using NINA.Core.Enum;
 using NINA.Core.Utility;
 using NINA.Image.Interfaces;
@@ -37,22 +40,26 @@ namespace DaleGhent.NINA.GroundStation.Images {
         }
 
         private async void ImageSaveMeditator_ImageSaved(object sender, ImageSavedEventArgs msg) {
-            var isBayered = false;
-            var bitDepth = (int)profileService.ActiveProfile.CameraSettings.BitDepth;
-            var rawConverter = profileService.ActiveProfile.CameraSettings.RawConverter;
-
-            var stretchFactor = profileService.ActiveProfile.ImageSettings.AutoStretchFactor;
-            var blackClipping = profileService.ActiveProfile.ImageSettings.BlackClipping;
-            var unlinkedStretch = profileService.ActiveProfile.ImageSettings.UnlinkedStretch;
-            var bayerPattern = msg.MetaData.Camera.SensorType;
-
-            if (bayerPattern > SensorType.Monochrome) {
-                isBayered = true;
-            }
-
-            var memoryStream = new MemoryStream();
-
             try {
+                var imageType = msg.MetaData.Image.ImageType;
+                var publishToMqtt = MqttEvents.WantsFrame(imageType);
+                var publishMqttImage = publishToMqtt && !GroundStation.GroundStationConfig.MqttImagePubliserMetadataOnly;
+                if (publishToMqtt && !publishMqttImage) {
+                    _ = MqttEvents.PublishFrame(msg);
+                }
+
+                if (!publishMqttImage && !DiscordWebhookEvents.WantsImage(imageType) && !SlackEvents.WantsImage(imageType)) {
+                    return;
+                }
+
+                var bitDepth = (int)profileService.ActiveProfile.CameraSettings.BitDepth;
+                var rawConverter = profileService.ActiveProfile.CameraSettings.RawConverter;
+                var stretchFactor = profileService.ActiveProfile.ImageSettings.AutoStretchFactor;
+                var blackClipping = profileService.ActiveProfile.ImageSettings.BlackClipping;
+                var unlinkedStretch = profileService.ActiveProfile.ImageSettings.UnlinkedStretch;
+                var bayerPattern = msg.MetaData.Camera.SensorType;
+                var isBayered = bayerPattern > SensorType.Monochrome;
+
                 var imageData = await imageDataFactory.CreateFromFile(msg.PathToImage.LocalPath, bitDepth, isBayered, rawConverter);
                 var renderedImage = imageData.RenderImage();
 
@@ -75,6 +82,7 @@ namespace DaleGhent.NINA.GroundStation.Images {
 
                 string contentType = string.Empty;
                 string fileExtension = string.Empty;
+                using var memoryStream = new MemoryStream();
 
                 switch ((ImageFormatEnum)GroundStation.GroundStationConfig.ImageServiceFormat) {
                     case ImageFormatEnum.JPEG:
@@ -96,7 +104,8 @@ namespace DaleGhent.NINA.GroundStation.Images {
                         break;
                 }
 
-                var ImageData = new ImageData() {
+                memoryStream.Position = 0;
+                var image = new ImageData() {
                     Bitmap = memoryStream,
                     ImageMetaData = msg.MetaData,
                     ImageMimeType = contentType,
@@ -106,11 +115,12 @@ namespace DaleGhent.NINA.GroundStation.Images {
                     ImagePath = msg.PathToImage.LocalPath,
                 };
 
-                ImageService.Instance.Image = ImageData;
+                if (publishMqttImage) {
+                    _ = MqttEvents.PublishFrame(msg, memoryStream.ToArray(), contentType);
+                }
+                ImageService.Instance.Image = image;
             } catch (Exception ex) {
                 Logger.Error($"Exception: {ex.Message} {ex.StackTrace}");
-            } finally {
-                memoryStream.Dispose();
             }
         }
     }

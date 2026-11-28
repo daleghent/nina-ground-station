@@ -10,14 +10,15 @@
 
 #endregion "copyright"
 
-using DaleGhent.NINA.GroundStation.Images;
 using Newtonsoft.Json;
 using NINA.Core.Utility;
 using NINA.Image.ImageData;
 using NINA.Image.Interfaces;
+using NINA.WPF.Base.Interfaces.Mediator;
 using System;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace DaleGhent.NINA.GroundStation.Mqtt {
     public class MqttEvents {
@@ -25,50 +26,32 @@ namespace DaleGhent.NINA.GroundStation.Mqtt {
         public MqttEvents() {
         }
 
-        public static void Start() {
-            Logger.Debug("Starting MqttEvents instance");
-            ImageService.Instance.ImageUpdatedEvent += PublishImageToBroker;
+        internal static bool WantsFrame(string imageType) =>
+            GroundStation.GroundStationConfig.MqttImagePubliserEnabled &&
+            GroundStation.GroundStationConfig.MqttImageTypesSelected.Split(',').Contains(imageType);
+
+        internal static Task PublishFrame(ImageSavedEventArgs frame, byte[] imageBytes = null, string imageMimeType = null) {
+            var metadata = new MetadataObject {
+                ImageMetaData = frame.MetaData,
+                ImageStatistics = frame.Statistics,
+                StarDetectionAnalysis = frame.StarDetectionAnalysis,
+                ImagePath = frame.PathToImage.LocalPath,
+            };
+            return PublishFrame(metadata, imageBytes, imageMimeType);
         }
 
-        public static void Stop() {
-            Logger.Debug("Stopping MqttEvents instance");
-            ImageService.Instance.ImageUpdatedEvent -= PublishImageToBroker;
-        }
-
-        private static async void PublishImageToBroker() {
-            if (!GroundStation.GroundStationConfig.MqttImagePubliserEnabled) {
-                return;
-            }
-
-            var imageData = ImageService.Instance.Image;
-
-            if (!GroundStation.GroundStationConfig.MqttImageTypesSelected.Split(',').Contains(imageData.ImageMetaData.Image.ImageType)) {
-                return;
-            }
-
-            var json = JsonConvert.SerializeObject(new MetadataObject {
-                ImageMetaData = imageData.ImageMetaData,
-                ImageStatistics = imageData.ImageStatistics,
-                StarDetectionAnalysis = imageData.StarDetectionAnalysis,
-                ImagePath = imageData.ImagePath,
-            }, Formatting.None, new NoNanRealConverter());
-
-            var topic = GroundStation.GroundStationConfig.MqttImagePublisherMetdataTopic;
-            var qos = GroundStation.GroundStationConfig.MqttImagePublisherQoSLevel;
-            var retain = GroundStation.GroundStationConfig.MqttImagePublisherRetain;
-            var contentType = "application/json";
-
+        private static async Task PublishFrame(MetadataObject metadata, byte[] imageBytes, string imageMimeType) {
             try {
-                await MqttCommon.PublishMessage(topic, json, qos, retain, CancellationToken.None, contentType);
+                var config = GroundStation.GroundStationConfig;
+                var qos = config.MqttImagePublisherQoSLevel;
+                var json = JsonConvert.SerializeObject(metadata, Formatting.None, new NoNanRealConverter());
+                await MqttCommon.PublishMessage(config.MqttImagePublisherMetdataTopic, json, qos, config.MqttImagePublisherRetain, CancellationToken.None, "application/json");
 
-                if (!GroundStation.GroundStationConfig.MqttImagePubliserMetadataOnly) {
-                    topic = GroundStation.GroundStationConfig.MqttImagePublisherImageTopic;
-
-                    await MqttCommon.PublishByteMessage(topic, ImageService.Instance.Image.Bitmap.ToArray(), qos, ImageService.Instance.Image.ImageMimeType, CancellationToken.None);
+                if (imageBytes != null) {
+                    await MqttCommon.PublishByteMessage(config.MqttImagePublisherImageTopic, imageBytes, qos, imageMimeType, CancellationToken.None);
                 }
             } catch (Exception ex) {
                 Logger.Error($"Error sending image to MQTT broker: {ex.Message}");
-                return;
             }
         }
 

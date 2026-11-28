@@ -37,14 +37,14 @@ namespace DaleGhent.NINA.GroundStation.DiscordWebhook {
             ImageService.Instance.ImageUpdatedEvent -= PostImageToDiscord;
         }
 
-        private static void PostImageToDiscord() {
-            if (!GroundStation.GroundStationConfig.DiscordImageEventEnabled) {
-                return;
-            }
+        internal static bool WantsImage(string imageType) =>
+            GroundStation.GroundStationConfig.DiscordImageEventEnabled &&
+            GroundStation.GroundStationConfig.DiscordImageTypesSelected.Split(',').Contains(imageType);
 
+        private static void PostImageToDiscord() {
             var imageData = ImageService.Instance.Image;
 
-            if (!GroundStation.GroundStationConfig.DiscordImageTypesSelected.Split(',').Contains(imageData.ImageMetaData.Image.ImageType)) {
+            if (!WantsImage(imageData.ImageMetaData.Image.ImageType)) {
                 return;
             }
 
