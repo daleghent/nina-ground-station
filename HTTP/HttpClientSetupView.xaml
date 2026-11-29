@@ -197,7 +197,7 @@
                     HorizontalAlignment="Right"
                     VerticalAlignment="Center"
                     Text="Password" />
-                <TextBox
+                <PasswordBox
                     Grid.Row="1"
                     Grid.Column="1"
                     MinWidth="200"
@@ -205,10 +205,9 @@
                     Margin="10,2,10,2"
                     HorizontalAlignment="Left"
                     VerticalAlignment="Center"
-                    HorizontalScrollBarVisibility="Auto"
-                    MaxLines="1"
-                    Text="{Binding HttpAuthPassword}"
-                    TextWrapping="NoWrap" />
+                    HorizontalContentAlignment="Left"
+                    Loaded="PasswordLoaded"
+                    PasswordChanged="PasswordChanged" />
             </Grid>
         </Expander>
 

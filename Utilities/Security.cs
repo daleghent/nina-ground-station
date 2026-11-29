@@ -24,7 +24,7 @@ namespace DaleGhent.NINA.GroundStation.Utilities {
                 return string.Empty;
             }
 
-            byte[] secretBytes = Encoding.ASCII.GetBytes(secret);
+            byte[] secretBytes = Encoding.UTF8.GetBytes(secret);
             byte[] cipherBytes = ProtectedData.Protect(secretBytes, null, DataProtectionScope.CurrentUser);
 
             return Convert.ToBase64String(cipherBytes);
@@ -39,7 +39,7 @@ namespace DaleGhent.NINA.GroundStation.Utilities {
                 byte[] cipherBytes = Convert.FromBase64String(cipher);
                 byte[] passwordBytes = ProtectedData.Unprotect(cipherBytes, null, DataProtectionScope.CurrentUser);
 
-                return Encoding.ASCII.GetString(passwordBytes);
+                return Encoding.UTF8.GetString(passwordBytes);
             } catch {
                 return string.Empty;
             }

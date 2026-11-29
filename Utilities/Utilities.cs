@@ -29,6 +29,10 @@ namespace DaleGhent.NINA.GroundStation.Utilities {
         internal const int cancelTimeout = 10; // in seconds
 
         internal static string ResolveTokens(string text, ISequenceEntity sequenceItem = null, IMetadata metadata = null, bool urlEncode = false) {
+            if (string.IsNullOrEmpty(text) || !text.Contains("$$")) {
+                return text;
+            }
+
             IDeepSkyObject target = null;
             CultureInfo culture = CultureInfo.InvariantCulture;
 
