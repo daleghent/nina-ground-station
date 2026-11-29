@@ -13,47 +13,21 @@
 using DaleGhent.NINA.GroundStation.Images;
 using NINA.Core.Locale;
 using NINA.Core.Utility;
-using System;
 using System.IO;
 using System.Linq;
 using System.Text;
-using static DaleGhent.NINA.GroundStation.Images.ImageService;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace DaleGhent.NINA.GroundStation.Slack {
     public class SlackEvents {
-
-        public SlackEvents() {
-        }
-
-        public static void Start() {
-            Logger.Debug("Starting SlackEvents instance");
-            ImageService.Instance.ImageUpdatedEvent += PostImageToSlack;
-        }
-
-        public static void Stop() {
-            Logger.Debug("Stopping SlackEvents instance");
-            ImageService.Instance.ImageUpdatedEvent -= PostImageToSlack;
-        }
 
         internal static bool WantsImage(string imageType) =>
             GroundStation.GroundStationConfig.SlackImageEventEnabled &&
             GroundStation.GroundStationConfig.SlackImageTypesSelected.Split(',').Contains(imageType) &&
             !string.IsNullOrEmpty(GroundStation.GroundStationConfig.SlackOAuthToken);
 
-        private static void PostImageToSlack() {
-            var imageData = ImageService.Instance.Image;
-
-            if (!WantsImage(imageData.ImageMetaData.Image.ImageType)) {
-                return;
-            }
-
-            var imageTypeTarget = new ImageTypeTarget(imageData.ImageMetaData.Image.ImageType.ToString(), imageData.ImageMetaData.Target.Name.ToString());
-            var interval = GroundStation.GroundStationConfig.SlackImageInterval;
-
-            if (ImageService.Instance.ImageTypeCounter[imageTypeTarget] > 1 && ImageService.Instance.ImageTypeCounter[imageTypeTarget] % interval != 0) {
-                return;
-            }
-
+        internal static async Task PostImageToSlack(ImageData imageData, EncodedImage image, CancellationToken token) {
             var slack = new SlackClient();
 
             if (SlackClient.CommonValidations().Count > 1) {
@@ -98,19 +72,12 @@ namespace DaleGhent.NINA.GroundStation.Slack {
                 Title = $"{Path.GetFileName(imageData.ImagePath)}",
                 BodyText = bodyText.ToString(),
                 Channel = GroundStation.GroundStationConfig.SlackImageEventChannel,
-                FileContent = imageData.Bitmap,
-                FileType = imageData.ImageFileExtension,
+                FileName = Path.ChangeExtension(Path.GetFileName(imageData.ImagePath), image.FileExtension),
             };
 
-            var imageFileName = Path.GetFileName(imageData.ImagePath);
-            slackImage.FileName = Path.ChangeExtension(imageFileName, imageData.ImageFileExtension);
-
-            try {
-                slack.PostImage(slackImage).Wait(TimeSpan.FromSeconds(30));
-            } catch (Exception ex) {
-                Logger.Error($"Error posting image to Slack: {ex}");
-                return;
-            }
+            var post = slack.PostImage(slackImage, image.Bytes, token);
+            image = null;
+            await post;
         }
     }
 }

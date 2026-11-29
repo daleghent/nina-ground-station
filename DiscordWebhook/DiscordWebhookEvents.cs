@@ -19,42 +19,17 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
-using static DaleGhent.NINA.GroundStation.Images.ImageService;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace DaleGhent.NINA.GroundStation.DiscordWebhook {
     public class DiscordWebhookEvents {
-
-        public DiscordWebhookEvents() {
-        }
-
-        public static void Start() {
-            Logger.Debug("Starting DiscordWebhookEvents instance");
-            ImageService.Instance.ImageUpdatedEvent += PostImageToDiscord;
-        }
-
-        public static void Stop() {
-            Logger.Debug("Stopping DiscordWebhookEvents instance");
-            ImageService.Instance.ImageUpdatedEvent -= PostImageToDiscord;
-        }
 
         internal static bool WantsImage(string imageType) =>
             GroundStation.GroundStationConfig.DiscordImageEventEnabled &&
             GroundStation.GroundStationConfig.DiscordImageTypesSelected.Split(',').Contains(imageType);
 
-        private static void PostImageToDiscord() {
-            var imageData = ImageService.Instance.Image;
-
-            if (!WantsImage(imageData.ImageMetaData.Image.ImageType)) {
-                return;
-            }
-
-            var imageTypeTarget = new ImageTypeTarget(imageData.ImageMetaData.Image.ImageType.ToString(), imageData.ImageMetaData.Target.Name.ToString());
-            var interval = GroundStation.GroundStationConfig.DiscordImageInterval;
-
-            if (ImageService.Instance.ImageTypeCounter[imageTypeTarget] > 1 && ImageService.Instance.ImageTypeCounter[imageTypeTarget] % interval != 0) {
-                return;
-            }
-
+        internal static async Task PostImageToDiscord(ImageData imageData, EncodedImage image, CancellationToken token) {
             var discordWebhookCommon = new DiscordWebhookCommon();
 
             if (DiscordWebhookCommon.CommonValidation().Count > 1) {
@@ -180,11 +155,12 @@ namespace DaleGhent.NINA.GroundStation.DiscordWebhook {
             embed.WithFields(statsFields);
 
             var imageFileName = Path.GetFileName(imageData.ImagePath);
-            imageFileName = Path.ChangeExtension(imageFileName, imageData.ImageFileExtension);
+            imageFileName = Path.ChangeExtension(imageFileName, image.FileExtension);
             embed.WithImageUrl($"attachment://{imageFileName}");
 
             var embeds = new List<Embed>() { embed.Build() };
-            discordWebhookCommon.SendDiscordImage(imageData, imageFileName, embeds).Wait();
+            using var stream = new MemoryStream(image.Bytes, writable: false);
+            await discordWebhookCommon.SendDiscordImage(stream, imageFileName, embeds, token);
         }
     }
 }

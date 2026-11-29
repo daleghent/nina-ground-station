@@ -18,6 +18,7 @@ using SlackNet.WebApi;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace DaleGhent.NINA.GroundStation.Slack {
@@ -35,6 +36,10 @@ namespace DaleGhent.NINA.GroundStation.Slack {
                         .GetApiClient();
         }
 
+        internal SlackClient(ISlackApiClient api) {
+            slack = api;
+        }
+
         public async Task PostMessage(Channel channel, string message) {
             try {
                 var msg = new Message {
@@ -48,28 +53,32 @@ namespace DaleGhent.NINA.GroundStation.Slack {
             }
         }
 
-        public async Task PostImage(SlackImage slackImage) {
-            ExternalFileReference fileRef;
+        internal Task PostImage(SlackImage message, byte[] bytes, CancellationToken token) =>
+            PostUploadedImage(message, UploadImage(message, bytes, token), token);
 
+        private async Task<string> UploadImage(SlackImage slackImage, byte[] bytes, CancellationToken token) {
             try {
-                Logger.Debug($"Uploading file: {slackImage.FileName}, {slackImage.FileContent.Length} bytes");
+                Logger.Debug($"Uploading file: {slackImage.FileName}, {bytes.Length} bytes");
 
-                slackImage.FileContent.Seek(0, SeekOrigin.Begin);
-
-                var fileUpload = new FileUpload(slackImage.FileName, slackImage.FileContent) {
+                using var stream = new MemoryStream(bytes, writable: false);
+                var fileUpload = new FileUpload(slackImage.FileName, stream) {
                     AltText = slackImage.Title,
                     Title = slackImage.Title,
                 };
 
-                fileRef = await slack.Files.Upload(fileUpload);
+                var fileRef = await slack.Files.Upload(fileUpload, cancellationToken: token);
 
                 Logger.Debug($"Uploaded file: {slackImage.FileName}, ID: {fileRef.Id}, Title: {fileRef.Title}");
-            } catch (Exception ex) {
-                throw new Exception($"Failed to upload Slack image: {ex}");
+                return fileRef.Id;
+            } catch (Exception ex) when (!token.IsCancellationRequested) {
+                throw new Exception($"Failed to upload Slack image: {ex.Message}", ex);
             }
+        }
 
-            // Slacks apparently needs a moment to process an uploaded file before it can be referenced in a message block
-            await Task.Delay(TimeSpan.FromSeconds(2));
+        private async Task PostUploadedImage(SlackImage slackImage, Task<string> upload, CancellationToken token) {
+            var fileId = await upload;
+            // Slack needs time to process the uploaded file before it can be referenced in a message.
+            await Task.Delay(TimeSpan.FromSeconds(2), token);
 
             try {
                 var msg = new Message {
@@ -84,15 +93,15 @@ namespace DaleGhent.NINA.GroundStation.Slack {
                         new ImageBlock {
                             AltText = slackImage.Title,
                             SlackFile = new ImageFileReference {
-                                Id = fileRef.Id,
+                                Id = fileId,
                             },
                         }
                     ]
                 };
 
-                var response = await slack.Chat.PostMessage(msg);
-            } catch (Exception ex) {
-                throw new Exception($"Failed to send Slack message with image attachment: {ex}");
+                await slack.Chat.PostMessage(msg, token);
+            } catch (Exception ex) when (!token.IsCancellationRequested) {
+                throw new Exception($"Failed to send Slack message with image attachment: {ex.Message}", ex);
             }
         }
 

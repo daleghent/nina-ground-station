@@ -12,17 +12,16 @@
 
 using NINA.Image.ImageData;
 using NINA.Image.Interfaces;
-using System.IO;
+using NINA.WPF.Base.Interfaces.Mediator;
 
 namespace DaleGhent.NINA.GroundStation.Images {
-    public class ImageData {
-        public MemoryStream Bitmap { get; set; } = new();
-        public ImageFormatEnum ImageFormat { get; set; }
-        public string ImageMimeType { get; set; }
-        public string ImageFileExtension { get; set; }
-        public ImageMetaData ImageMetaData { get; set; } = new();
-        public IImageStatistics ImageStatistics { get; set; }
-        public IStarDetectionAnalysis StarDetectionAnalysis { get; set; }
-        public string ImagePath { get; set; } = string.Empty;
+    // These four properties also form the MQTT metadata message.
+    internal sealed class ImageData(ImageSavedEventArgs frame) {
+        public ImageMetaData ImageMetaData { get; } = frame.MetaData;
+        public IImageStatistics ImageStatistics { get; } = frame.Statistics;
+        public IStarDetectionAnalysis StarDetectionAnalysis { get; } = frame.StarDetectionAnalysis;
+        public string ImagePath { get; } = frame.PathToImage.LocalPath;
     }
+
+    internal sealed record EncodedImage(byte[] Bytes, string MimeType, string FileExtension);
 }

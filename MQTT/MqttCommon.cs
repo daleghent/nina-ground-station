@@ -39,10 +39,11 @@ namespace DaleGhent.NINA.GroundStation.Mqtt {
 
                 await mqttClient.Connect(options, ct);
                 await mqttClient.Publish(ct);
-                await mqttClient.Disconnect(ct);
-            } catch (Exception ex) {
+            } catch (Exception ex) when (!ct.IsCancellationRequested) {
                 Logger.Error($"Error sending to MQTT broker: {ex.Message}");
                 throw;
+            } finally {
+                await mqttClient.Disconnect(ct);
             }
         }
 
@@ -53,6 +54,7 @@ namespace DaleGhent.NINA.GroundStation.Mqtt {
                 Qos = qos,
                 ContentType = contentType,
             };
+            payload = null;
 
             Logger.Debug($"Publishing message to {GroundStation.GroundStationConfig.MqttBrokerHost}:{GroundStation.GroundStationConfig.MqttBrokerPort}, UseTLS={GroundStation.GroundStationConfig.MqttBrokerUseTls}, Topic={topic}");
 
@@ -61,10 +63,12 @@ namespace DaleGhent.NINA.GroundStation.Mqtt {
 
                 await mqttClient.Connect(options, ct);
                 await mqttClient.PublishBytes(ct);
-                await mqttClient.Disconnect(ct);
-            } catch (Exception ex) {
+            } catch (Exception ex) when (!ct.IsCancellationRequested) {
                 Logger.Error($"Error sending to MQTT broker: {ex.Message}");
                 throw;
+            } finally {
+                mqttClient.BytePayload = [];
+                await mqttClient.Disconnect(ct);
             }
         }
 

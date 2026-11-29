@@ -10,15 +10,11 @@
 
 #endregion "copyright"
 
-using System.IO;
-
 namespace DaleGhent.NINA.GroundStation.Slack {
     public class SlackImage {
         public string Title { get; set; }
         public Channel Channel { get; set; }
         public string BodyText { get; set; }
         public string FileName { get; set; }
-        public Stream FileContent { get; set; } = null;
-        public string FileType { get; set; }
     }
 }

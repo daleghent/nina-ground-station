@@ -10,13 +10,14 @@
 
 #endregion "copyright"
 
-using DaleGhent.NINA.GroundStation.Images;
 using Discord;
 using Discord.Rest;
 using Discord.Webhook;
 using NINA.Core.Utility;
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace DaleGhent.NINA.GroundStation.DiscordWebhook {
@@ -66,7 +67,7 @@ namespace DaleGhent.NINA.GroundStation.DiscordWebhook {
             }
         }
 
-        public async Task SendDiscordImage(ImageData imageData, string fileName, IList<Embed> embeds) {
+        internal async Task SendDiscordImage(Stream image, string fileName, IList<Embed> embeds, CancellationToken token) {
             try {
                 if (string.IsNullOrEmpty(GroundStation.GroundStationConfig.DiscordImageWebhookUrl) && string.IsNullOrEmpty(GroundStation.GroundStationConfig.DiscordWebhookDefaultUrl)) {
                     throw new Exception("No webhook URL is set");
@@ -77,10 +78,9 @@ namespace DaleGhent.NINA.GroundStation.DiscordWebhook {
 
                 using var client = new DiscordWebhookClient(webhookUrl, discordRestConfig);
 
-                await client.SendFileAsync(imageData.Bitmap, fileName, string.Empty, username: GroundStation.GroundStationConfig.DiscordWebhookDefaultBotName, embeds: embeds, allowedMentions: allowedMentions);
-                client.Dispose();
-            } catch (Exception ex) {
-                throw new Exception($"Failed to send Discord webhook: {ex.Message}");
+                await client.SendFileAsync(image, fileName, string.Empty, username: GroundStation.GroundStationConfig.DiscordWebhookDefaultBotName, embeds: embeds, allowedMentions: allowedMentions, options: new RequestOptions { CancelToken = token });
+            } catch (Exception ex) when (!token.IsCancellationRequested) {
+                throw new Exception($"Failed to send Discord image: {ex.Message}", ex);
             }
         }
 
