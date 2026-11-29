@@ -81,12 +81,12 @@
                 Margin="10,10,10,2"
                 HorizontalAlignment="Right"
                 VerticalAlignment="Top"
-                Content="Value 1" />
+                Content="Value 2" />
             <TextBox
                 Grid.Row="3"
                 Grid.Column="1"
                 Margin="10,10,10,2"
-                Text="{Binding Value1, UpdateSourceTrigger=LostFocus}"
+                Text="{Binding Value2, UpdateSourceTrigger=LostFocus}"
                 HorizontalScrollBarVisibility="Auto" />
 
             <Label
@@ -95,12 +95,12 @@
                 Margin="10,10,10,2"
                 HorizontalAlignment="Right"
                 VerticalAlignment="Top"
-                Content="Value 1" />
+                Content="Value 3" />
             <TextBox
                 Grid.Row="4"
                 Grid.Column="1"
                 Margin="10,10,10,2"
-                Text="{Binding Value1, UpdateSourceTrigger=LostFocus}"
+                Text="{Binding Value3, UpdateSourceTrigger=LostFocus}"
                 HorizontalScrollBarVisibility="Auto" />
         </Grid>
 
