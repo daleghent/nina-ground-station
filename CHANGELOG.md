@@ -3,6 +3,12 @@
 ## 3.2.2.0 - 2026-11-28
 * Image Service now generates images only when a service is configured to use images and if the image type is among those selected for sending.
 * Memory usage optimizations for the Image Service to reduce memory footprint.
+* Queued images and metadata use the originating profile's settings and destinations after a profile switch.
+* HTTP request passwords are encrypted in the active profile. Existing sequence passwords migrate on load, and short URLs display correctly in the instruction preview.
+* Fixed the IFTTT Configure dialog so Value 1, Value 2, and Value 3 can be edited, saved, and reopened independently.
+* IFTTT webhook keys are omitted from logs and error notifications.
+* MQTT presence publishes to the configured LW&T-specific topic and resumes after a session restart.
+* Send UDP works with IPv6 destinations again.
 
 ## 3.2.1.0 - 2026-10-25
 * Reworked the message queue worker processing to be more robust and eliminate some possible race conditions.
