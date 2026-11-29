@@ -1,6 +1,9 @@
 using System.Net;
 using System.Net.Http;
+using System.Net.Sockets;
+using System.Text;
 using DaleGhent.NINA.GroundStation.Ifttt;
+using DaleGhent.NINA.GroundStation.IpProtocols;
 using NUnit.Framework;
 
 namespace GroundStation.Tests;
@@ -34,5 +37,18 @@ public class TransportTests {
         Assert.That(logs, Is.Not.Empty);
         Assert.That(notifications.Count, Is.EqualTo(outcome == "success" ? 0 : 1));
         Assert.That(string.Join(" ", logs.Concat(notifications)), Does.Not.Contain(key));
+    }
+
+    [TestCase("127.0.0.1")]
+    [TestCase("::1")]
+    public async Task UdpInstructionDeliversToLoopback(string address) {
+        using var receiver = new UdpClient(new IPEndPoint(IPAddress.Parse(address), 0));
+        var instruction = new SendUdp(null, null, null, null, null, null, null, null, null, null, null, null) {
+            Address = address, Port = (ushort)((IPEndPoint)receiver.Client.LocalEndPoint).Port,
+            Payload = "capture", LineTermination = (short)IpCommon.LineTermination.None,
+        };
+        await instruction.Execute(null, CancellationToken.None);
+        var received = await receiver.ReceiveAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.That(Encoding.ASCII.GetString(received.Buffer), Is.EqualTo("capture"));
     }
 }
