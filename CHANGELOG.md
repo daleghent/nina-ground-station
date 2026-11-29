@@ -11,6 +11,11 @@ If you currently use or used the Ground Station integration in the prior Sequenc
 * Support for NINA 3.3 symbols and functions in message fields alongside Ground Station's own message token system.
 * Autocompletion system for message tokens, symbols, and functions.
 * Image Service now generates images only when a service is configured to use images and if the image type is among those selected for sending.
+* Queued images and metadata use the originating profile's settings and destinations after a profile switch.
+* HTTP request passwords are encrypted in the active profile. Existing sequence passwords migrate on load, and short URLs display correctly in the instruction preview.
+* IFTTT webhook keys are omitted from logs and error notifications.
+* MQTT presence publishes to the configured LW&T-specific topic and resumes after a session restart.
+* Send UDP works with IPv6 destinations again.
 
 ## 3.2.0.0 - 2026-08-10
 * Fixed Ntfy.sh credential storage issue that prevented authentication from occurring with that service.
