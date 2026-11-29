@@ -1,5 +1,9 @@
 ﻿# Ground Station
 
+## 3.2.2.0 - 2026-11-28
+* Image Service now generates images only when a service is configured to use images and if the image type is among those selected for sending.
+* Memory usage optimizations for the Image Service to reduce memory footprint.
+
 ## 3.2.1.0 - 2026-10-25
 * Reworked the message queue worker processing to be more robust and eliminate some possible race conditions.
 * Guard against a possible null reference if another plugin strips a DSO container's target object.
