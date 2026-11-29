@@ -7,6 +7,11 @@ A new autocompletion system has been added for trialing. It assists one in compo
 
 If you currently use or used the Ground Station integration in the prior Sequencer Powerups or Sequencer+ plugins, you are encouraged to replace those with the normal Ground Station "Send to ..." instrucitons, but using the built-in symbols/functions directly.
 
+### New Features and Fixes
+* Support for NINA 3.3 symbols and functions in message fields alongside Ground Station's own message token system.
+* Autocompletion system for message tokens, symbols, and functions.
+* Image Service now generates images only when a service is configured to use images and if the image type is among those selected for sending.
+
 ## 3.2.0.0 - 2026-08-10
 * Fixed Ntfy.sh credential storage issue that prevented authentication from occurring with that service.
 * The Play Sound instruction and trigger audio file processing was completely overhauled:
