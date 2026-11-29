@@ -267,9 +267,10 @@ namespace DaleGhent.NINA.GroundStation.IpProtocols {
                     throw new SequenceEntityFailedException($"Unknown payload type {payloadType}");
                 }
 
-                using var udp = new UdpClient(ResolvedIP.AddressFamily) {
-                    DontFragment = true,
-                };
+                using var udp = new UdpClient(ResolvedIP.AddressFamily);
+                if (ResolvedIP.AddressFamily == AddressFamily.InterNetwork) {
+                    udp.DontFragment = true;
+                }
 
                 udp.Connect(ResolvedIP, port);
                 var response = await udp.SendAsync(sendbuf, ct);
