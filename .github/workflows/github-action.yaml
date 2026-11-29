@@ -17,6 +17,8 @@ on:
 permissions:
   contents: write
 
+concurrency: release-${{ github.ref }}
+
 env:
   # Adjust this to your plugin title
   PLUGIN_NAME: "Ground Station"
@@ -34,7 +36,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       # In case you need more sub folders add these here
       - name: Prepare folders
@@ -89,7 +91,7 @@ jobs:
 
       - name: Create Release
         id: create_release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
@@ -102,7 +104,7 @@ jobs:
             ./${{ env.PLUGIN_DLL_NAME }}.${{ github.ref_name }}.manifest.json
       
       - name: Upload manifest artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: plugin-manifest
           path: ${{ env.PLUGIN_DLL_NAME }}.${{ github.ref_name }}.manifest.json
@@ -132,36 +134,56 @@ jobs:
     if: needs.check-repo-exists.outputs.exists == 'true'
     steps:
       - name: Download manifest artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: plugin-manifest
 
-      - name: Sanitize PLUGIN_NAME
-        run: echo "PLUGIN_NAME_SANITIZED=${PLUGIN_NAME//[[:space:]]/}" >> $GITHUB_ENV
+      - name: Check out manifest fork
+        uses: actions/checkout@v6
+        with:
+          repository: ${{ github.repository_owner }}/nina.plugin.manifests
+          token: ${{ secrets.PAT }}
+          path: nina.plugin.manifests
+          fetch-depth: 0
 
-      - name: Clone manifest
-        run: |
-          git clone https://x-access-token:${{ secrets.PAT }}@github.com/${{ github.repository_owner }}/nina.plugin.manifests.git
-          cd nina.plugin.manifests
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git checkout -b "${{ env.PLUGIN_NAME_SANITIZED }}/${{ github.ref_name }}"
-
-      - name: Copy manifest file
-        run: |
-          cp "./${{ env.PLUGIN_DLL_NAME }}.${{ github.ref_name }}.manifest.json" "./nina.plugin.manifests/manifests/${{ env.PLUGIN_MANIFEST_PATH }}/manifest.${{ github.ref_name }}.json"
-          cd nina.plugin.manifests
-          git add .
-          git commit -m "Add manifest for release ${{ github.ref_name }}"
-          git push origin "${{ env.PLUGIN_NAME_SANITIZED }}/${{ github.ref_name }}"
-
-      - name: Create pull request
+      - name: Publish manifest
+        working-directory: nina.plugin.manifests
         shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.PAT }}
         run: |
-          echo "${{ secrets.PAT }}" | gh auth login --with-token
+          branch="${PLUGIN_NAME//[[:space:]]/}/$GITHUB_REF_NAME"
+          manifest="manifests/$PLUGIN_MANIFEST_PATH/manifest.$GITHUB_REF_NAME.json"
+          upstream="isbeorn/nina.plugin.manifests"
+          git fetch "https://github.com/$upstream.git" main
+          if git show-ref --verify --quiet "refs/remotes/origin/$branch"; then
+            git switch -c "$branch" "origin/$branch"
+          else
+            git switch -c "$branch" FETCH_HEAD
+          fi
+
+          cp "../$PLUGIN_DLL_NAME.$GITHUB_REF_NAME.manifest.json" "$manifest"
+          git add -- "$manifest"
+          if ! git diff --cached --quiet; then
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git commit -m "Update manifest for release $GITHUB_REF_NAME"
+            git push origin "$branch"
+          fi
+
+          if git diff --quiet FETCH_HEAD HEAD -- "$manifest"; then
+            echo "Upstream already has this manifest."
+            exit 0
+          fi
+          head="$GITHUB_REPOSITORY_OWNER:$branch"
+          open_pr=$(gh api --method GET "repos/$upstream/pulls" -f state=open -f base=main -f head="$head" --jq '.[0].html_url // empty')
+          if [[ -n "$open_pr" ]]; then
+            echo "Manifest pull request already open at $open_pr"
+            exit 0
+          fi
           gh pr create \
-            --title "Add manifest for ${{ env.PLUGIN_NAME }} ${{ github.ref_name }}" \
-            --body "Automatically generated manifest for release ${{ github.ref_name }}" \
-            --head ${{ github.repository_owner }}:${{ env.PLUGIN_NAME_SANITIZED }}/${{ github.ref_name }} \
+            --title "Add manifest for $PLUGIN_NAME $GITHUB_REF_NAME" \
+            --body "Automatically generated manifest for release $GITHUB_REF_NAME" \
+            --head "$head" \
             --base main \
-            --repo isbeorn/nina.plugin.manifests
+            --repo "$upstream"
