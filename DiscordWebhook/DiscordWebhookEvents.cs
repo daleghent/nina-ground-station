@@ -29,22 +29,26 @@ namespace DaleGhent.NINA.GroundStation.DiscordWebhook {
             GroundStation.GroundStationConfig.DiscordImageEventEnabled &&
             GroundStation.GroundStationConfig.DiscordImageTypesSelected.Split(',').Contains(imageType);
 
-        internal static async Task PostImageToDiscord(ImageData imageData, EncodedImage image, CancellationToken token) {
+        internal static ImagePublisher CapturePublisher() {
+            var config = GroundStation.GroundStationConfig;
+            var webhook = config.DiscordImageWebhookUrl;
+            if (string.IsNullOrEmpty(webhook)) webhook = config.DiscordWebhookDefaultUrl;
+            var botName = config.DiscordWebhookDefaultBotName;
+            var title = config.DiscordImagePostTitle;
+            var edgeColor = config.DiscordImageEdgeColor;
+            return (frame, image, token) => PostImageToDiscord(frame, image, webhook, botName, title, edgeColor, token);
+        }
+
+        private static async Task PostImageToDiscord(ImageData imageData, EncodedImage image, string webhook, string botName,
+            string title, System.Windows.Media.Color edgeColor, CancellationToken token) {
             var discordWebhookCommon = new DiscordWebhookCommon();
-
-            if (DiscordWebhookCommon.CommonValidation().Count > 1) {
-                return;
-            }
-
             Logger.Trace("Posting image to Discord webhook");
-
-            var edgeColor = GroundStation.GroundStationConfig.DiscordImageEdgeColor;
 
             var embed = new EmbedBuilder {
                 Title = $"{Path.GetFileName(imageData.ImagePath)}",
                 Color = new Color(edgeColor.R, edgeColor.G, edgeColor.B),
                 Author = new EmbedAuthorBuilder {
-                    Name = GroundStation.GroundStationConfig.DiscordImagePostTitle,
+                    Name = title,
                 },
                 Footer = new EmbedFooterBuilder {
                     Text = imageData.ImagePath,
@@ -160,7 +164,7 @@ namespace DaleGhent.NINA.GroundStation.DiscordWebhook {
 
             var embeds = new List<Embed>() { embed.Build() };
             using var stream = new MemoryStream(image.Bytes, writable: false);
-            await discordWebhookCommon.SendDiscordImage(stream, imageFileName, embeds, token);
+            await discordWebhookCommon.SendDiscordImage(webhook, botName, stream, imageFileName, embeds, token);
         }
     }
 }

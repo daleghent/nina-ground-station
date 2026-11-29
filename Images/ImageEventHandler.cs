@@ -34,7 +34,8 @@ namespace DaleGhent.NINA.GroundStation.Images {
         public void Start() {
             lock (sync) {
                 if (service != null) return;
-                service = new ImageService(RenderAndEncode, DiscordWebhookEvents.PostImageToDiscord, SlackEvents.PostImageToSlack, MqttEvents.PublishFrame);
+                service = new ImageService(profileService, CaptureRenderer, DiscordWebhookEvents.CapturePublisher,
+                    SlackEvents.CapturePublisher, MqttEvents.CapturePublisher);
                 imageSaveMediator.ImageSaved += OnImageSaved;
             }
         }
@@ -60,32 +61,40 @@ namespace DaleGhent.NINA.GroundStation.Images {
             }
         }
 
-        private async Task<EncodedImage> RenderAndEncode(ImageData frame, CancellationToken token) {
-            var profile = profileService.ActiveProfile;
+        private ImageRenderer CaptureRenderer(IProfile profile) {
             var settings = profile.ImageSettings;
-            var bayerPattern = frame.ImageMetaData.Camera.SensorType;
-            var isBayered = bayerPattern > SensorType.Monochrome;
             var camera = profile.CameraSettings;
-            var data = await imageDataFactory.CreateFromFile(frame.ImagePath, (int)camera.BitDepth, isBayered, camera.RawConverter, token);
-            var rendered = data.RenderImage();
-            if (isBayered && settings.DebayerImage) {
-                rendered = rendered.Debayer(saveColorChannels: settings.UnlinkedStretch, bayerPattern: bayerPattern);
-            }
-            rendered = await rendered.Stretch(settings.AutoStretchFactor, settings.BlackClipping, settings.UnlinkedStretch);
-            token.ThrowIfCancellationRequested();
-            return Encode(rendered.Image);
-        }
-
-        private static EncodedImage Encode(BitmapSource bitmap) {
+            var bitDepth = (int)camera.BitDepth;
+            var rawConverter = camera.RawConverter;
+            var debayer = settings.DebayerImage;
+            var unlinked = settings.UnlinkedStretch;
+            var stretch = settings.AutoStretchFactor;
+            var clipping = settings.BlackClipping;
             var config = GroundStation.GroundStationConfig;
             var scale = config.ImageServiceImageScaling / 100d;
+            var format = (ImageFormatEnum)config.ImageServiceFormat;
+            var quality = config.ImageServiceJpegQuality;
+            return async (frame, token) => {
+                var pattern = frame.ImageMetaData.Camera.SensorType;
+                var isBayered = pattern > SensorType.Monochrome;
+                var data = await imageDataFactory.CreateFromFile(frame.ImagePath, bitDepth, isBayered, rawConverter, token);
+                var rendered = data.RenderImage();
+                if (isBayered && debayer) {
+                    rendered = rendered.Debayer(saveColorChannels: unlinked, bayerPattern: pattern);
+                }
+                rendered = await rendered.Stretch(stretch, clipping, unlinked);
+                token.ThrowIfCancellationRequested();
+                return Encode(rendered.Image, scale, format, quality);
+            };
+        }
+
+        private static EncodedImage Encode(BitmapSource bitmap, double scale, ImageFormatEnum format, int quality) {
             if (scale < 1) {
                 bitmap = new TransformedBitmap(bitmap, new ScaleTransform(scale, scale));
             }
 
-            var format = (ImageFormatEnum)config.ImageServiceFormat;
             BitmapEncoder encoder = format switch {
-                ImageFormatEnum.JPEG => new JpegBitmapEncoder { QualityLevel = config.ImageServiceJpegQuality },
+                ImageFormatEnum.JPEG => new JpegBitmapEncoder { QualityLevel = quality },
                 ImageFormatEnum.PNG => new PngBitmapEncoder(),
                 _ => throw new InvalidOperationException($"Unknown image format {format}"),
             };

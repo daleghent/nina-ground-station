@@ -67,18 +67,15 @@ namespace DaleGhent.NINA.GroundStation.DiscordWebhook {
             }
         }
 
-        internal async Task SendDiscordImage(Stream image, string fileName, IList<Embed> embeds, CancellationToken token) {
+        internal async Task SendDiscordImage(string webhookUrl, string botName, Stream image, string fileName, IList<Embed> embeds, CancellationToken token) {
             try {
-                if (string.IsNullOrEmpty(GroundStation.GroundStationConfig.DiscordImageWebhookUrl) && string.IsNullOrEmpty(GroundStation.GroundStationConfig.DiscordWebhookDefaultUrl)) {
+                if (string.IsNullOrEmpty(webhookUrl)) {
                     throw new Exception("No webhook URL is set");
                 }
 
-                string webhookUrl = string.IsNullOrEmpty(GroundStation.GroundStationConfig.DiscordImageWebhookUrl) ?
-                    GroundStation.GroundStationConfig.DiscordWebhookDefaultUrl : GroundStation.GroundStationConfig.DiscordImageWebhookUrl;
-
                 using var client = new DiscordWebhookClient(webhookUrl, discordRestConfig);
 
-                await client.SendFileAsync(image, fileName, string.Empty, username: GroundStation.GroundStationConfig.DiscordWebhookDefaultBotName, embeds: embeds, allowedMentions: allowedMentions, options: new RequestOptions { CancelToken = token });
+                await client.SendFileAsync(image, fileName, string.Empty, username: botName, embeds: embeds, allowedMentions: allowedMentions, options: new RequestOptions { CancelToken = token });
             } catch (Exception ex) when (!token.IsCancellationRequested) {
                 throw new Exception($"Failed to send Discord image: {ex.Message}", ex);
             }

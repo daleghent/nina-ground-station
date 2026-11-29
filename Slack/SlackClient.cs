@@ -26,10 +26,12 @@ namespace DaleGhent.NINA.GroundStation.Slack {
     public class SlackClient {
         private readonly ISlackApiClient slack;
 
-        public SlackClient() {
-            OAuthToken = string.IsNullOrEmpty(GroundStation.GroundStationConfig.SlackOAuthToken)
+        public SlackClient() : this(GroundStation.GroundStationConfig.SlackOAuthToken) { }
+
+        internal SlackClient(string oauthToken) {
+            OAuthToken = string.IsNullOrEmpty(oauthToken)
                 ? throw new Exception("Slack OAuth token is not set")
-                : GroundStation.GroundStationConfig.SlackOAuthToken;
+                : oauthToken;
 
             slack = new SlackServiceBuilder()
                         .UseApiToken(OAuthToken)
