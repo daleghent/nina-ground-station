@@ -192,7 +192,7 @@
                     HorizontalAlignment="Right"
                     VerticalAlignment="Center"
                     Text="Password" />
-                <gslogic:GsTextBox
+                <PasswordBox
                     Grid.Row="1"
                     Grid.Column="1"
                     MinWidth="200"
@@ -200,8 +200,8 @@
                     HorizontalAlignment="Stretch"
                     VerticalAlignment="Center"
                     HorizontalContentAlignment="Left"
-                    MaxLines="1"
-                    Text="{Binding HttpAuthPassword}" />
+                    Loaded="PasswordLoaded"
+                    PasswordChanged="PasswordChanged" />
             </Grid>
         </Expander>
 

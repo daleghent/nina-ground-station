@@ -69,6 +69,24 @@ namespace DaleGhent.NINA.GroundStation.Config {
             GC.SuppressFinalize(this);
         }
 
+        private sealed record HttpCredential(string Uri, string Username, string Origin, string Password);
+
+        internal Guid StoreHttpPassword(string uri, string username, string origin, string password) {
+            var id = Guid.NewGuid();
+            var credential = JsonConvert.SerializeObject(new HttpCredential(uri, username, origin, password));
+            pluginOptionsAccessor.SetValueString($"HttpCredential.{id:N}", Security.Encrypt(credential));
+            return id;
+        }
+
+        internal string GetHttpPassword(Guid id, string uri, string username, string origin) {
+            if (origin == null) return null;
+            var json = Security.Decrypt(pluginOptionsAccessor.GetValueString($"HttpCredential.{id:N}", string.Empty));
+            if (string.IsNullOrEmpty(json)) return null;
+            var credential = JsonConvert.DeserializeObject<HttpCredential>(json);
+            return credential != null && credential.Uri == uri && credential.Username == username && credential.Origin == origin
+                ? credential.Password : null;
+        }
+
         // Profile migration status
         public bool GroundStationProfileMigrated {
             get => pluginOptionsAccessor.GetValueBoolean(nameof(GroundStationProfileMigrated), false);

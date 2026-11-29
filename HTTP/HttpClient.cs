@@ -27,6 +27,7 @@ using System.Collections.ObjectModel;
 using System.ComponentModel.Composition;
 using System.Linq;
 using System.Net.Http;
+using System.Runtime.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 using static DaleGhent.NINA.GroundStation.HTTP.HttpClient;
@@ -45,7 +46,7 @@ namespace DaleGhent.NINA.GroundStation.HTTP {
         private string httpPostBody = string.Empty;
         private string httpClientDescription = string.Empty;
         private string httpAuthUsername = string.Empty;
-        private string httpAuthPassword = string.Empty;
+        private string legacyPassword;
         private string httpPostContentType = "text/plain";
 
         private readonly ICameraMediator cameraMediator;
@@ -172,11 +173,43 @@ namespace DaleGhent.NINA.GroundStation.HTTP {
             }
         }
 
-        [JsonProperty]
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public Guid? HttpCredentialId { get; private set; }
+
+        // Older sequences stored this value inline. Read it only, after which the
+        // fully populated instruction can bind it to its URI and username.
+        [JsonProperty("HttpAuthPassword")]
+        private string LegacyPassword { set => legacyPassword = value; }
+
+        [OnDeserialized]
+        private void MigratePassword(StreamingContext context) {
+            if (!HttpCredentialId.HasValue && !string.IsNullOrEmpty(legacyPassword)) {
+                HttpAuthPassword = legacyPassword;
+            }
+            legacyPassword = null;
+        }
+
+        private string ResolveUri() {
+            var uri = httpUri.Replace("$$DESCRIPTION$$", Utilities.Utilities.DoUrlEncode(true, httpClientDescription));
+            return Utilities.ExpressionUtilities.Expand(Utilities.Utilities.ResolveTokens(uri, this, metadata, true), SymbolBroker, this);
+        }
+
+        private static string GetOrigin(string address) =>
+            Uri.TryCreate(address, UriKind.Absolute, out var uri) && (uri.Scheme == "http" || uri.Scheme == "https")
+                ? uri.GetComponents(UriComponents.SchemeAndServer, UriFormat.UriEscaped) : null;
+
+        private string LookupPassword(string origin) => HttpCredentialId is Guid id
+            ? GroundStation.GroundStationConfig.GetHttpPassword(id, HttpUri, HttpAuthUsername, origin)
+            : string.Empty;
+
+        [JsonIgnore]
         public string HttpAuthPassword {
-            get => httpAuthPassword;
+            get => HttpCredentialId.HasValue ? LookupPassword(GetOrigin(ResolveUri())) ?? string.Empty : string.Empty;
             set {
-                httpAuthPassword = value.Trim();
+                var origin = GetOrigin(ResolveUri());
+                if (value == LookupPassword(origin)) return;
+                HttpCredentialId = string.IsNullOrEmpty(value) ? null
+                    : GroundStation.GroundStationConfig.StoreHttpPassword(HttpUri, HttpAuthUsername, origin, value);
                 RaisePropertyChanged();
             }
         }
@@ -186,7 +219,8 @@ namespace DaleGhent.NINA.GroundStation.HTTP {
                 string text = "Not configured";
 
                 if (!string.IsNullOrEmpty(HttpUri)) {
-                    text = $"Method: {HttpMethod}{Environment.NewLine}URL: {HttpUri[..42]} ...";
+                    var preview = HttpUri.Length > 42 ? HttpUri[..42] + " ..." : HttpUri;
+                    text = $"Method: {HttpMethod}{Environment.NewLine}URL: {preview}";
 
                     if (HttpMethod == HttpMethodEnum.POST) {
                         text += $"{Environment.NewLine}Type: {HttpPostContentType}";
@@ -199,16 +233,16 @@ namespace DaleGhent.NINA.GroundStation.HTTP {
 
         public override async Task Execute(IProgress<ApplicationStatus> progress, CancellationToken ct) {
             const string descriptionToken = @"$$DESCRIPTION$$";
-            var client = new System.Net.Http.HttpClient();
+            using var client = new System.Net.Http.HttpClient();
             var response = new HttpResponseMessage();
 
-            var resolvedUri = httpUri.Replace(descriptionToken, Utilities.Utilities.DoUrlEncode(true, httpClientDescription));
-            resolvedUri = Utilities.ExpressionUtilities.Expand(Utilities.Utilities.ResolveTokens(resolvedUri, this, metadata, true), SymbolBroker, this);
+            var resolvedUri = ResolveUri();
 
             client.DefaultRequestHeaders.ExpectContinue = false;
 
             if (!string.IsNullOrEmpty(HttpAuthUsername)) {
-                var credentialBytes = System.Text.Encoding.ASCII.GetBytes($"{HttpAuthUsername}:{HttpAuthPassword}");
+                var password = LookupPassword(GetOrigin(resolvedUri)) ?? throw new SequenceEntityFailedException("Re-enter the HTTP password for this URL and username in the active profile.");
+                var credentialBytes = System.Text.Encoding.ASCII.GetBytes($"{HttpAuthUsername}:{password}");
                 var authToken = Convert.ToBase64String(credentialBytes);
 
                 client.DefaultRequestHeaders.Remove("Authorization");
@@ -287,7 +321,7 @@ namespace DaleGhent.NINA.GroundStation.HTTP {
                 HttpPostContentType = HttpPostContentType,
                 HttpClientDescription = HttpClientDescription,
                 HttpAuthUsername = HttpAuthUsername,
-                HttpAuthPassword = HttpAuthPassword,
+                HttpCredentialId = HttpCredentialId,
             };
         }
 
@@ -314,7 +348,7 @@ namespace DaleGhent.NINA.GroundStation.HTTP {
                 HttpPostBody = httpPostBody,
                 HttpClientDescription = httpClientDescription,
                 HttpAuthUsername = httpAuthUsername,
-                HttpAuthPassword = httpAuthPassword,
+                HttpAuthPassword = HttpAuthPassword,
                 ShowAuthDetails = !string.IsNullOrEmpty(httpAuthUsername),
                 SymbolBroker = SymbolBroker,
                 SequenceContext = this,
@@ -328,7 +362,9 @@ namespace DaleGhent.NINA.GroundStation.HTTP {
             HttpPostBody = conf.HttpPostBody;
             HttpClientDescription = conf.HttpClientDescription;
             HttpAuthUsername = conf.HttpAuthUsername;
-            HttpAuthPassword = conf.HttpAuthPassword;
+            if (conf.PasswordEdited) {
+                HttpAuthPassword = conf.HttpAuthPassword;
+            }
         }
     }
 
@@ -355,6 +391,8 @@ namespace DaleGhent.NINA.GroundStation.HTTP {
 
         [ObservableProperty]
         private string httpAuthPassword;
+
+        internal bool PasswordEdited { get; set; }
 
         [ObservableProperty]
         private bool showAuthDetails;

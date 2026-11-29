@@ -11,6 +11,7 @@
 #endregion "copyright"
 
 using System.Windows.Controls;
+using System.Windows;
 
 namespace DaleGhent.NINA.GroundStation.HTTP {
 
@@ -21,6 +22,19 @@ namespace DaleGhent.NINA.GroundStation.HTTP {
 
         public HttpClientSetupView() {
             InitializeComponent();
+        }
+
+        private void PasswordLoaded(object sender, RoutedEventArgs e) {
+            if (sender is PasswordBox box && box.DataContext is HttpClientSetup setup) {
+                box.Password = setup.HttpAuthPassword ?? string.Empty;
+            }
+        }
+
+        private void PasswordChanged(object sender, RoutedEventArgs e) {
+            if (sender is PasswordBox box && box.DataContext is HttpClientSetup setup && box.Password != setup.HttpAuthPassword) {
+                setup.HttpAuthPassword = box.Password;
+                setup.PasswordEdited = true;
+            }
         }
     }
 }
