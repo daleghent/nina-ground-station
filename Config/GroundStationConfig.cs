@@ -408,9 +408,9 @@ namespace DaleGhent.NINA.GroundStation.Config {
                 RaisePropertyChanged();
 
                 if (GroundStationProfileMigrated) {
-                    if (!GroundStation.LwtIsConnected && value == true) {
+                    if (value) {
                         GroundStation.StartLwtSession();
-                    } else if (GroundStation.LwtIsConnected && value == false) {
+                    } else {
                         GroundStation.StopLwtSession();
                     }
                 }
@@ -422,7 +422,7 @@ namespace DaleGhent.NINA.GroundStation.Config {
                                                 && !string.IsNullOrEmpty(MqttImagePublisherImageTopic);
 
         public string MqttLwtTopic {
-            get => pluginOptionsAccessor.GetValueString(nameof(MqttLwtTopic), Settings.Default.MqttDefaultTopic);
+            get => pluginOptionsAccessor.GetValueString(nameof(MqttLwtTopic), Settings.Default.MqttLwtTopic);
             set {
                 pluginOptionsAccessor.SetValueString(nameof(MqttLwtTopic), value.Trim());
                 RaisePropertyChanged();

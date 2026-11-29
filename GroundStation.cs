@@ -82,13 +82,13 @@ namespace DaleGhent.NINA.GroundStation {
         }
 
         public static async void StartLwtSession() {
-            await lwtSession.StartLwtSession(CancellationToken.None);
+            if (lwtSession != null) await lwtSession.StartLwtSession(CancellationToken.None);
         }
 
         public static async void StopLwtSession() {
-            await lwtSession.StopLwtSession(CancellationToken.None);
+            if (lwtSession != null) await lwtSession.StopLwtSession(CancellationToken.None);
         }
 
-        public static bool LwtIsConnected => lwtSession.IsConnected;
+        public static bool LwtIsConnected => lwtSession?.IsConnected == true;
     }
 }
