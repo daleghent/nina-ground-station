@@ -10,11 +10,9 @@
 
 #endregion "copyright"
 
+using DaleGhent.NINA.GroundStation.Images;
 using Newtonsoft.Json;
 using NINA.Core.Utility;
-using NINA.Image.ImageData;
-using NINA.Image.Interfaces;
-using NINA.WPF.Base.Interfaces.Mediator;
 using System;
 using System.Linq;
 using System.Threading;
@@ -30,36 +28,21 @@ namespace DaleGhent.NINA.GroundStation.Mqtt {
             GroundStation.GroundStationConfig.MqttImagePubliserEnabled &&
             GroundStation.GroundStationConfig.MqttImageTypesSelected.Split(',').Contains(imageType);
 
-        internal static Task PublishFrame(ImageSavedEventArgs frame, byte[] imageBytes = null, string imageMimeType = null) {
-            var metadata = new MetadataObject {
-                ImageMetaData = frame.MetaData,
-                ImageStatistics = frame.Statistics,
-                StarDetectionAnalysis = frame.StarDetectionAnalysis,
-                ImagePath = frame.PathToImage.LocalPath,
-            };
-            return PublishFrame(metadata, imageBytes, imageMimeType);
-        }
-
-        private static async Task PublishFrame(MetadataObject metadata, byte[] imageBytes, string imageMimeType) {
+        internal static async Task PublishFrame(ImageData metadata, EncodedImage image, CancellationToken token) {
             try {
                 var config = GroundStation.GroundStationConfig;
                 var qos = config.MqttImagePublisherQoSLevel;
                 var json = JsonConvert.SerializeObject(metadata, Formatting.None, new NoNanRealConverter());
-                await MqttCommon.PublishMessage(config.MqttImagePublisherMetdataTopic, json, qos, config.MqttImagePublisherRetain, CancellationToken.None, "application/json");
+                await MqttCommon.PublishMessage(config.MqttImagePublisherMetdataTopic, json, qos, config.MqttImagePublisherRetain, token, "application/json");
 
-                if (imageBytes != null) {
-                    await MqttCommon.PublishByteMessage(config.MqttImagePublisherImageTopic, imageBytes, qos, imageMimeType, CancellationToken.None);
+                if (image != null) {
+                    var upload = MqttCommon.PublishByteMessage(config.MqttImagePublisherImageTopic, image.Bytes, qos, image.MimeType, token);
+                    image = null;
+                    await upload;
                 }
-            } catch (Exception ex) {
+            } catch (Exception ex) when (!token.IsCancellationRequested) {
                 Logger.Error($"Error sending image to MQTT broker: {ex.Message}");
             }
-        }
-
-        public class MetadataObject {
-            public ImageMetaData ImageMetaData { get; set; }
-            public IImageStatistics ImageStatistics { get; set; }
-            public IStarDetectionAnalysis StarDetectionAnalysis { get; set; }
-            public string ImagePath { get; set; }
         }
 
         public class NoNanRealConverter : JsonConverter {

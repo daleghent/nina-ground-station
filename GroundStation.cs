@@ -11,10 +11,8 @@
 #endregion "copyright"
 
 using DaleGhent.NINA.GroundStation.Config;
-using DaleGhent.NINA.GroundStation.DiscordWebhook;
 using DaleGhent.NINA.GroundStation.Images;
 using DaleGhent.NINA.GroundStation.Mqtt;
-using DaleGhent.NINA.GroundStation.Slack;
 using DaleGhent.NINA.GroundStation.Utilities;
 using NINA.Core.Utility;
 using NINA.Image.Interfaces;
@@ -63,13 +61,9 @@ namespace DaleGhent.NINA.GroundStation {
         public static GroundStationConfig GroundStationConfig { get; private set; }
 
         public override async Task Initialize() {
-            ImageService.Instance.Image = new ImageData();
-
             await lwtSession.StartLwtSession(CancellationToken.None);
 
             imageEventHandler.Start();
-            DiscordWebhookEvents.Start();
-            SlackEvents.Start();
 
             if (string.IsNullOrEmpty(GroundStationConfig.NtfyShDefaultTopic)) {
                 GroundStationConfig.NtfyShDefaultTopic = profileService.ActiveProfile.Id.ToString()[..8].ToLower();
@@ -80,9 +74,7 @@ namespace DaleGhent.NINA.GroundStation {
         }
 
         public override async Task Teardown() {
-            DiscordWebhookEvents.Stop();
-            SlackEvents.Stop();
-            imageEventHandler.Stop();
+            await imageEventHandler.StopAsync();
             GroundStationConfig.Dispose();
 
             await lwtSession.StopLwtSession(CancellationToken.None);

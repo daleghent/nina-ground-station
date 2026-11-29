@@ -20,108 +20,82 @@ using NINA.Profile.Interfaces;
 using NINA.WPF.Base.Interfaces.Mediator;
 using System;
 using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
 namespace DaleGhent.NINA.GroundStation.Images {
     public class ImageEventHandler(IProfileService profileService, IImageSaveMediator imageSaveMediator, IImageDataFactory imageDataFactory) {
-        private readonly IProfileService profileService = profileService;
-        private readonly IImageSaveMediator imageSaveMediator = imageSaveMediator;
-        private readonly IImageDataFactory imageDataFactory = imageDataFactory;
+        private readonly object sync = new();
+        private ImageService service;
+        private Task shutdown = Task.CompletedTask;
 
         public void Start() {
-            Stop();
-            imageSaveMediator.ImageSaved += ImageSaveMeditator_ImageSaved;
-        }
-
-        public void Stop() {
-            imageSaveMediator.ImageSaved -= ImageSaveMeditator_ImageSaved;
-            ImageService.Instance.Image.Bitmap.Dispose();
-        }
-
-        private async void ImageSaveMeditator_ImageSaved(object sender, ImageSavedEventArgs msg) {
-            try {
-                var imageType = msg.MetaData.Image.ImageType;
-                var publishToMqtt = MqttEvents.WantsFrame(imageType);
-                var publishMqttImage = publishToMqtt && !GroundStation.GroundStationConfig.MqttImagePubliserMetadataOnly;
-                if (publishToMqtt && !publishMqttImage) {
-                    _ = MqttEvents.PublishFrame(msg);
-                }
-
-                if (!publishMqttImage && !DiscordWebhookEvents.WantsImage(imageType) && !SlackEvents.WantsImage(imageType)) {
-                    return;
-                }
-
-                var bitDepth = (int)profileService.ActiveProfile.CameraSettings.BitDepth;
-                var rawConverter = profileService.ActiveProfile.CameraSettings.RawConverter;
-                var stretchFactor = profileService.ActiveProfile.ImageSettings.AutoStretchFactor;
-                var blackClipping = profileService.ActiveProfile.ImageSettings.BlackClipping;
-                var unlinkedStretch = profileService.ActiveProfile.ImageSettings.UnlinkedStretch;
-                var bayerPattern = msg.MetaData.Camera.SensorType;
-                var isBayered = bayerPattern > SensorType.Monochrome;
-
-                var imageData = await imageDataFactory.CreateFromFile(msg.PathToImage.LocalPath, bitDepth, isBayered, rawConverter);
-                var renderedImage = imageData.RenderImage();
-
-                if (isBayered && profileService.ActiveProfile.ImageSettings.DebayerImage) {
-                    renderedImage = renderedImage.Debayer(saveColorChannels: unlinkedStretch, bayerPattern: bayerPattern);
-                }
-
-                renderedImage = await renderedImage.Stretch(stretchFactor, blackClipping, unlinkedStretch);
-                BitmapFrame bitmapFrame;
-
-                if (GroundStation.GroundStationConfig.ImageServiceImageScaling < 100) {
-                    var scaling = GroundStation.GroundStationConfig.ImageServiceImageScaling / 100d;
-
-                    var transform = new ScaleTransform(scaling, scaling);
-                    var scaledBitmap = new TransformedBitmap(renderedImage.Image, transform);
-                    bitmapFrame = BitmapFrame.Create(scaledBitmap);
-                } else {
-                    bitmapFrame = BitmapFrame.Create(renderedImage.Image);
-                }
-
-                string contentType = string.Empty;
-                string fileExtension = string.Empty;
-                using var memoryStream = new MemoryStream();
-
-                switch ((ImageFormatEnum)GroundStation.GroundStationConfig.ImageServiceFormat) {
-                    case ImageFormatEnum.JPEG:
-                        var jpegBitmap = new JpegBitmapEncoder() {
-                            QualityLevel = GroundStation.GroundStationConfig.ImageServiceJpegQuality,
-                        };
-                        jpegBitmap.Frames.Add(BitmapFrame.Create(bitmapFrame));
-                        jpegBitmap.Save(memoryStream);
-                        contentType = "image/jpeg";
-                        fileExtension = "jpg";
-                        break;
-
-                    case ImageFormatEnum.PNG:
-                        var pngBitmap = new PngBitmapEncoder();
-                        pngBitmap.Frames.Add(bitmapFrame);
-                        pngBitmap.Save(memoryStream);
-                        contentType = "image/png";
-                        fileExtension = "png";
-                        break;
-                }
-
-                memoryStream.Position = 0;
-                var image = new ImageData() {
-                    Bitmap = memoryStream,
-                    ImageMetaData = msg.MetaData,
-                    ImageMimeType = contentType,
-                    ImageFileExtension = fileExtension,
-                    ImageStatistics = msg.Statistics,
-                    StarDetectionAnalysis = msg.StarDetectionAnalysis,
-                    ImagePath = msg.PathToImage.LocalPath,
-                };
-
-                if (publishMqttImage) {
-                    _ = MqttEvents.PublishFrame(msg, memoryStream.ToArray(), contentType);
-                }
-                ImageService.Instance.Image = image;
-            } catch (Exception ex) {
-                Logger.Error($"Exception: {ex.Message} {ex.StackTrace}");
+            lock (sync) {
+                if (service != null) return;
+                service = new ImageService(RenderAndEncode, DiscordWebhookEvents.PostImageToDiscord, SlackEvents.PostImageToSlack, MqttEvents.PublishFrame);
+                imageSaveMediator.ImageSaved += OnImageSaved;
             }
+        }
+
+        public Task StopAsync() {
+            lock (sync) {
+                if (service != null) {
+                    imageSaveMediator.ImageSaved -= OnImageSaved;
+                    shutdown = service.StopAsync();
+                    service = null;
+                }
+                return shutdown;
+            }
+        }
+
+        private void OnImageSaved(object sender, ImageSavedEventArgs saved) {
+            try {
+                lock (sync) {
+                    service?.Enqueue(saved);
+                }
+            } catch (Exception ex) {
+                Logger.Error(ex);
+            }
+        }
+
+        private async Task<EncodedImage> RenderAndEncode(ImageData frame, CancellationToken token) {
+            var profile = profileService.ActiveProfile;
+            var settings = profile.ImageSettings;
+            var bayerPattern = frame.ImageMetaData.Camera.SensorType;
+            var isBayered = bayerPattern > SensorType.Monochrome;
+            var data = await imageDataFactory.CreateFromFile(frame.ImagePath, (int)profile.CameraSettings.BitDepth, isBayered, token);
+            var rendered = data.RenderImage();
+            if (isBayered && settings.DebayerImage) {
+                rendered = rendered.Debayer(saveColorChannels: settings.UnlinkedStretch, bayerPattern: bayerPattern);
+            }
+            rendered = await rendered.Stretch(settings.AutoStretchFactor, settings.BlackClipping, settings.UnlinkedStretch);
+            token.ThrowIfCancellationRequested();
+            return Encode(rendered.Image);
+        }
+
+        private static EncodedImage Encode(BitmapSource bitmap) {
+            var config = GroundStation.GroundStationConfig;
+            var scale = config.ImageServiceImageScaling / 100d;
+            if (scale < 1) {
+                bitmap = new TransformedBitmap(bitmap, new ScaleTransform(scale, scale));
+            }
+
+            var format = (ImageFormatEnum)config.ImageServiceFormat;
+            BitmapEncoder encoder = format switch {
+                ImageFormatEnum.JPEG => new JpegBitmapEncoder { QualityLevel = config.ImageServiceJpegQuality },
+                ImageFormatEnum.PNG => new PngBitmapEncoder(),
+                _ => throw new InvalidOperationException($"Unknown image format {format}"),
+            };
+
+            using var output = new MemoryStream();
+            encoder.Frames.Add(BitmapFrame.Create(bitmap));
+            encoder.Save(output);
+            var bytes = output.Length == output.Capacity ? output.GetBuffer() : output.ToArray();
+            return format == ImageFormatEnum.JPEG
+                ? new EncodedImage(bytes, "image/jpeg", "jpg")
+                : new EncodedImage(bytes, "image/png", "png");
         }
     }
 }

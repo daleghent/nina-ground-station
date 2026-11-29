@@ -207,12 +207,13 @@ namespace DaleGhent.NINA.GroundStation.Mqtt {
                     Logger.Debug("Sending Disconnect to broker");
 
                     await mqttClient.DisconnectAsync(ct);
-                    IsConnected = mqttClient.IsConnected;
-                    mqttClient.Dispose();
                 }
-            } catch (Exception ex) {
+            } catch (Exception ex) when (!ct.IsCancellationRequested) {
                 Logger.Error($"Error disconnecting from broker: {ex.Message}");
                 throw;
+            } finally {
+                IsConnected = false;
+                mqttClient.Dispose();
             }
         }
 

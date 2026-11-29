@@ -10,90 +10,115 @@
 
 #endregion "copyright"
 
+using DaleGhent.NINA.GroundStation.DiscordWebhook;
+using DaleGhent.NINA.GroundStation.Mqtt;
+using SlackEvents = DaleGhent.NINA.GroundStation.Slack.SlackEvents;
 using NINA.Core.Utility;
+using NINA.WPF.Base.Interfaces.Mediator;
 using System;
 using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Channels;
+using System.Threading.Tasks;
 
 namespace DaleGhent.NINA.GroundStation.Images {
-    public delegate void ImageUpdatedEvent();
+    internal delegate Task ImagePublisher(ImageData frame, EncodedImage image, CancellationToken token);
 
-    public class ImageService {
-        private static ImageService instance;
-        private static readonly object imageLock = new();
+    internal sealed class ImageService {
+        private sealed record Delivery(ImageData Frame, bool Discord, bool Slack, bool Mqtt);
 
-        private ImageService() {
-            image = new ImageData();
+        private readonly Func<ImageData, CancellationToken, Task<EncodedImage>> render;
+        private readonly ImagePublisher postDiscord;
+        private readonly ImagePublisher postSlack;
+        private readonly ImagePublisher publishMqtt;
+        private readonly Dictionary<(string Type, string Target), long> counts = [];
+        private readonly Channel<Delivery> images = Channel.CreateUnbounded<Delivery>(new() { SingleReader = true });
+        private readonly Channel<ImageData> metadata = Channel.CreateUnbounded<ImageData>(new() { SingleReader = true });
+        private readonly CancellationTokenSource stopping = new();
+        private readonly Task workers;
+
+        public ImageService(Func<ImageData, CancellationToken, Task<EncodedImage>> render,
+                            ImagePublisher postDiscord, ImagePublisher postSlack, ImagePublisher publishMqtt) {
+            this.render = render;
+            this.postDiscord = postDiscord;
+            this.postSlack = postSlack;
+            this.publishMqtt = publishMqtt;
+            workers = Task.WhenAll(
+                Run(images.Reader, (delivery, token) => StartUploads(delivery, token).Unwrap(), stopping.Token),
+                Run(metadata.Reader, (frame, token) => publishMqtt(frame, null, token), stopping.Token));
         }
 
-        public event ImageUpdatedEvent ImageUpdatedEvent;
+        // The save callback serializes admission so counting and queuing use the same order.
+        public void Enqueue(ImageSavedEventArgs saved) {
+            var config = GroundStation.GroundStationConfig;
+            var type = saved.MetaData.Image.ImageType;
+            var discord = DiscordWebhookEvents.WantsImage(type);
+            var slack = SlackEvents.WantsImage(type);
+            var mqtt = MqttEvents.WantsFrame(type);
+            var mqttMetadataOnly = mqtt && config.MqttImagePubliserMetadataOnly;
+            var mqttImage = mqtt && !mqttMetadataOnly;
 
-        public static ImageService Instance {
-            get {
-                instance ??= new ImageService();
-                return instance;
+            if (discord || slack || mqttImage) {
+                var key = (type, saved.MetaData.Target.Name);
+                counts.TryGetValue(key, out var count);
+                counts[key] = ++count;
+                discord = discord && IsDue(count, config.DiscordImageInterval);
+                slack = slack && IsDue(count, config.SlackImageInterval);
+            }
+
+            if (!discord && !slack && !mqtt) {
+                return;
+            }
+
+            var frame = new ImageData(saved);
+            if (mqttMetadataOnly) {
+                metadata.Writer.TryWrite(frame);
+            }
+            if (discord || slack || mqttImage) {
+                images.Writer.TryWrite(new Delivery(frame, discord, slack, mqttImage));
             }
         }
 
-        private Dictionary<ImageTypeTarget, int> imageTypeCounter = [];
+        private static bool IsDue(long count, int interval) => count == 1 || count % Math.Max(1, interval) == 0;
 
-        public Dictionary<ImageTypeTarget, int> ImageTypeCounter {
-            get {
-                lock (imageLock) {
-                    return imageTypeCounter;
+        // End the render scope as soon as the publishers take ownership. The worker
+        // awaits their combined task before it starts the next frame.
+        private async Task<Task> StartUploads(Delivery delivery, CancellationToken token) {
+            var image = await render(delivery.Frame, token);
+            token.ThrowIfCancellationRequested();
+            return Task.WhenAll(
+                delivery.Discord ? postDiscord(delivery.Frame, image, token) : Task.CompletedTask,
+                delivery.Slack ? postSlack(delivery.Frame, image, token) : Task.CompletedTask,
+                delivery.Mqtt ? publishMqtt(delivery.Frame, image, token) : Task.CompletedTask);
+        }
+
+        private static async Task Run<T>(ChannelReader<T> reader, Func<T, CancellationToken, Task> process, CancellationToken token) {
+            try {
+                while (await reader.WaitToReadAsync(token).ConfigureAwait(false)) {
+                    while (reader.TryRead(out var item)) {
+                        token.ThrowIfCancellationRequested();
+                        try {
+                            await process(item, token).ConfigureAwait(false);
+                        } catch (OperationCanceledException) when (token.IsCancellationRequested) {
+                            return;
+                        } catch (Exception ex) {
+                            Logger.Error(ex);
+                        }
+                    }
                 }
-            }
-            private set => imageTypeCounter = value;
-        }
-
-        private ImageData image;
-
-        public ImageData Image {
-            get {
-                lock (imageLock) {
-                    return image;
-                }
-            }
-
-            set {
-                lock (imageLock) {
-                    image = value;
-
-                    var imageTypeTarget = new ImageTypeTarget(image.ImageMetaData.Image.ImageType.ToString(), image.ImageMetaData.Target.Name.ToString());
-                    ImageTypeCounter[imageTypeTarget] = !ImageTypeCounter.TryGetValue(imageTypeTarget, out int count) ? 1 : ImageTypeCounter[imageTypeTarget] + 1;
-
-                    Logger.Debug($"ImageService: Image set. {image.ImageFormat} size = {image.Bitmap.Length} bytes, Camera = {image.ImageMetaData.Camera.Name}");
-                }
-
-                ImageUpdatedEvent?.Invoke();
+            } catch (OperationCanceledException) when (token.IsCancellationRequested) {
             }
         }
 
-        public sealed class ImageTypeTarget : IEquatable<ImageTypeTarget> {
-            public string ImageType { get; }
-            public string Target { get; }
-
-            public ImageTypeTarget(string imageType, string target) {
-                ImageType = imageType ?? throw new ArgumentNullException(nameof(imageType));
-                Target = target ?? throw new ArgumentNullException(nameof(target));
+        public async Task StopAsync() {
+            metadata.Writer.TryComplete();
+            images.Writer.TryComplete();
+            try {
+                await stopping.CancelAsync();
+                await workers;
+            } finally {
+                stopping.Dispose();
             }
-
-            public bool Equals(ImageTypeTarget? other) =>
-                other is not null &&
-                StringComparer.Ordinal.Equals(ImageType, other.ImageType) &&
-                StringComparer.Ordinal.Equals(Target, other.Target);
-
-            public override bool Equals(object? obj) => Equals(obj as ImageTypeTarget);
-
-            public override int GetHashCode() =>
-                HashCode.Combine(
-                    StringComparer.Ordinal.GetHashCode(ImageType),
-                    StringComparer.Ordinal.GetHashCode(Target));
-
-            public override string ToString() => $"[Target: {Target}, Type: {ImageType}]";
-
-            public static bool operator ==(ImageTypeTarget? left, ImageTypeTarget? right) =>
-                EqualityComparer<ImageTypeTarget>.Default.Equals(left, right);
-            public static bool operator !=(ImageTypeTarget? left, ImageTypeTarget? right) => !(left == right);
         }
     }
 }
