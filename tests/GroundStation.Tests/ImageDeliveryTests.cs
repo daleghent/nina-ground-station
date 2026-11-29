@@ -22,12 +22,11 @@ using SlackClient = DaleGhent.NINA.GroundStation.Slack.SlackClient;
 namespace GroundStation.Tests;
 
 [NonParallelizable]
-public partial class ImageDeliveryTests {
-    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
-    private GroundStationConfig config;
+public abstract class ProfileTestBase {
+    protected static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
+    protected GroundStationConfig config;
     private GroundStationConfig originalConfig;
-    private IProfileService profiles;
-    private ImageService service;
+    protected IProfileService profiles;
 
     [SetUp]
     public void SetUp() {
@@ -41,11 +40,19 @@ public partial class ImageDeliveryTests {
     }
 
     [TearDown]
-    public async Task TearDown() {
-        if (service != null) await service.StopAsync().WaitAsync(Timeout);
-        service = null;
+    public void RestoreProfile() {
         config.Dispose();
         typeof(Plugin).GetProperty(nameof(Plugin.GroundStationConfig)).SetValue(null, originalConfig);
+    }
+}
+
+public partial class ImageDeliveryTests : ProfileTestBase {
+    private ImageService service;
+
+    [TearDown]
+    public async Task StopService() {
+        if (service != null) await service.StopAsync().WaitAsync(Timeout);
+        service = null;
     }
 
     private static ImageSavedEventArgs Frame(string name, string type = "LIGHT", string target = "A") {
@@ -59,6 +66,36 @@ public partial class ImageDeliveryTests {
     }
 
     private static TaskCompletionSource Signal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    private ImageService CreateService(ImageRenderer render, ImagePublisher discord, ImagePublisher slack, ImagePublisher mqtt) =>
+        new(profiles, _ => render, () => discord, () => slack, () => mqtt);
+
+    [Test]
+    public async Task ProfileChangeDuringAdmissionDiscardsBothPartialDeliveries() {
+        config.DiscordImageEventEnabled = true;
+        config.MqttImagePubliserEnabled = config.MqttImagePubliserMetadataOnly = true;
+        var other = Substitute.For<IProfile>();
+        other.PluginSettings.Returns(new PluginSettings());
+        var deliveries = new ConcurrentQueue<string>();
+        var imageDone = Signal();
+        var metadataDone = Signal();
+        ImagePublisher Record(TaskCompletionSource done) => (frame, _, _) => {
+            deliveries.Enqueue(Path.GetFileNameWithoutExtension(frame.ImagePath));
+            done.TrySetResult();
+            return Task.CompletedTask;
+        };
+        service = new ImageService(profiles, _ => (_, _) => Task.FromResult(new EncodedImage([1], "image/png", "png")),
+            () => {
+                profiles.ActiveProfile.Returns(other);
+                return Record(imageDone);
+            }, () => throw new AssertionException("Slack disabled"), () => Record(metadataDone));
+        service.Enqueue(Frame("mixed-settings"));
+        config.DiscordImageEventEnabled = true;
+        config.MqttImagePubliserEnabled = config.MqttImagePubliserMetadataOnly = true;
+        service.Enqueue(Frame("new-profile"));
+        await Task.WhenAll(imageDone.Task, metadataDone.Task).WaitAsync(Timeout);
+        Assert.That(deliveries, Is.EqualTo(new[] { "new-profile", "new-profile" }));
+    }
 
     [Test]
     public async Task FirstAndEveryNthAreSelectedPerTypeAndTargetBeforeRendering() {
@@ -75,7 +112,7 @@ public partial class ImageDeliveryTests {
         var slack = new List<string>();
         var last = Signal();
         static string Name(ImageData data) => Path.GetFileNameWithoutExtension(data.ImagePath);
-        service = new ImageService(
+        service = CreateService(
             (data, _) => {
                 renders.Add(Name(data));
                 return Task.FromResult(new EncodedImage([1], "image/png", "png"));
@@ -108,7 +145,7 @@ public partial class ImageDeliveryTests {
         var nextImage = Signal();
         var metadata = new ConcurrentQueue<string>();
         int renders = 0;
-        service = new ImageService(async (_, token) => {
+        service = CreateService(async (_, token) => {
             if (Interlocked.Increment(ref renders) == 1) {
                 entered.SetResult();
                 await release.Task.WaitAsync(token);
@@ -166,7 +203,7 @@ public partial class ImageDeliveryTests {
         int renders = 0;
         WeakReference bytes = null;
         bool shared = false;
-        service = new ImageService((_, _) => {
+        service = CreateService((_, _) => {
             if (Interlocked.Increment(ref renders) > 1) nextRender.TrySetResult();
             var image = new EncodedImage(new byte[4 * 1024 * 1024], "image/png", "png");
             bytes = new WeakReference(image.Bytes);
@@ -217,7 +254,7 @@ public partial class ImageDeliveryTests {
         var acknowledge = Signal();
         WeakReference bytes = null;
         int renders = 0;
-        service = new ImageService((_, _) => {
+        service = CreateService((_, _) => {
             renders++;
             var image = new EncodedImage(new byte[1024 * 1024], "image/png", "png");
             bytes = new WeakReference(image.Bytes);

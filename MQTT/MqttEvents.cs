@@ -28,20 +28,36 @@ namespace DaleGhent.NINA.GroundStation.Mqtt {
             GroundStation.GroundStationConfig.MqttImagePubliserEnabled &&
             GroundStation.GroundStationConfig.MqttImageTypesSelected.Split(',').Contains(imageType);
 
-        internal static async Task PublishFrame(ImageData metadata, EncodedImage image, CancellationToken token) {
+        internal static ImagePublisher CapturePublisher() {
+            var config = GroundStation.GroundStationConfig;
+            var client = new MqttClient {
+                Topic = config.MqttImagePublisherMetdataTopic,
+                Qos = config.MqttImagePublisherQoSLevel,
+                Retain = config.MqttImagePublisherRetain,
+                ContentType = "application/json",
+            };
+            var imageTopic = config.MqttImagePublisherImageTopic;
+            return (frame, image, token) => PublishFrame(client, imageTopic, frame, image, token);
+        }
+
+        private static async Task PublishFrame(MqttClient client, string imageTopic, ImageData metadata, EncodedImage image, CancellationToken token) {
             try {
-                var config = GroundStation.GroundStationConfig;
-                var qos = config.MqttImagePublisherQoSLevel;
-                var json = JsonConvert.SerializeObject(metadata, Formatting.None, new NoNanRealConverter());
-                await MqttCommon.PublishMessage(config.MqttImagePublisherMetdataTopic, json, qos, config.MqttImagePublisherRetain, token, "application/json");
+                client.Payload = JsonConvert.SerializeObject(metadata, Formatting.None, new NoNanRealConverter());
+                await client.Connect(client.Prepare(), token);
+                await client.Publish(token);
 
                 if (image != null) {
-                    var upload = MqttCommon.PublishByteMessage(config.MqttImagePublisherImageTopic, image.Bytes, qos, image.MimeType, token);
+                    client.Topic = imageTopic;
+                    client.ContentType = image.MimeType;
+                    client.BytePayload = image.Bytes;
                     image = null;
-                    await upload;
+                    await client.PublishBytes(token);
                 }
             } catch (Exception ex) when (!token.IsCancellationRequested) {
                 Logger.Error($"Error sending image to MQTT broker: {ex.Message}");
+            } finally {
+                client.BytePayload = [];
+                await client.Disconnect(token);
             }
         }
 

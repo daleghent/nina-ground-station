@@ -27,20 +27,17 @@ using System.Threading.Tasks;
 namespace DaleGhent.NINA.GroundStation.Mqtt {
 
     public class MqttClient {
-        private readonly IMqttClient mqttClient;
-
-        public MqttClient() {
-            var mqttFactory = new MqttFactory();
-            mqttClient = mqttFactory.CreateMqttClient();
-        }
+        // Queued frames capture broker settings now and acquire a transport only on delivery.
+        private readonly Lazy<IMqttClient> transport = new(() => new MqttFactory().CreateMqttClient());
+        private IMqttClient mqttClient => transport.Value;
 
         public string ClientId { get; set; } = GroundStation.GroundStationConfig.MqttClientId;
         public string Topic { get; set; } = GroundStation.GroundStationConfig.MqttDefaultTopic;
         public string Payload { get; set; } = string.Empty;
         public string ContentType { get; set; } = "text/plain";
         public byte[] BytePayload { get; set; } = [];
-        public string LastWillTopic { get; set; } = GroundStation.GroundStationConfig.MqttLwtTopic;
-        public string LastWillPayload { get; set; } = GroundStation.GroundStationConfig.MqttLwtLastWillPayload;
+        public string LastWillTopic { get; set; }
+        public string LastWillPayload { get; set; }
         public int Qos { get; set; } = GroundStation.GroundStationConfig.MqttDefaultQoSLevel;
         public bool Retain { get; set; } = GroundStation.GroundStationConfig.MqttDefaultRetain;
         public string MqttBrokerHost { get; } = GroundStation.GroundStationConfig.MqttBrokerHost;

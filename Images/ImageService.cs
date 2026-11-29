@@ -14,6 +14,7 @@ using DaleGhent.NINA.GroundStation.DiscordWebhook;
 using DaleGhent.NINA.GroundStation.Mqtt;
 using SlackEvents = DaleGhent.NINA.GroundStation.Slack.SlackEvents;
 using NINA.Core.Utility;
+using NINA.Profile.Interfaces;
 using NINA.WPF.Base.Interfaces.Mediator;
 using System;
 using System.Collections.Generic;
@@ -23,34 +24,44 @@ using System.Threading.Tasks;
 
 namespace DaleGhent.NINA.GroundStation.Images {
     internal delegate Task ImagePublisher(ImageData frame, EncodedImage image, CancellationToken token);
+    internal delegate Task<EncodedImage> ImageRenderer(ImageData frame, CancellationToken token);
 
     internal sealed class ImageService {
-        private sealed record Delivery(ImageData Frame, bool Discord, bool Slack, bool Mqtt);
+        private sealed record Delivery(ImageData Frame, ImageRenderer Render, ImagePublisher Discord, ImagePublisher Slack, ImagePublisher Mqtt);
 
-        private readonly Func<ImageData, CancellationToken, Task<EncodedImage>> render;
-        private readonly ImagePublisher postDiscord;
-        private readonly ImagePublisher postSlack;
-        private readonly ImagePublisher publishMqtt;
+        private readonly Func<IProfile, ImageRenderer> captureRenderer;
+        private readonly IProfileService profiles;
+        private readonly Func<ImagePublisher> captureDiscord;
+        private readonly Func<ImagePublisher> captureSlack;
+        private readonly Func<ImagePublisher> captureMqtt;
+        private Guid? countingProfileId;
         private readonly Dictionary<(string Type, string Target), long> counts = [];
         private readonly Channel<Delivery> images = Channel.CreateUnbounded<Delivery>(new() { SingleReader = true });
-        private readonly Channel<ImageData> metadata = Channel.CreateUnbounded<ImageData>(new() { SingleReader = true });
+        private readonly Channel<(ImageData Frame, ImagePublisher Publish)> metadata =
+            Channel.CreateUnbounded<(ImageData, ImagePublisher)>(new() { SingleReader = true });
         private readonly CancellationTokenSource stopping = new();
         private readonly Task workers;
 
-        public ImageService(Func<ImageData, CancellationToken, Task<EncodedImage>> render,
-                            ImagePublisher postDiscord, ImagePublisher postSlack, ImagePublisher publishMqtt) {
-            this.render = render;
-            this.postDiscord = postDiscord;
-            this.postSlack = postSlack;
-            this.publishMqtt = publishMqtt;
+        public ImageService(IProfileService profiles, Func<IProfile, ImageRenderer> captureRenderer,
+                            Func<ImagePublisher> captureDiscord, Func<ImagePublisher> captureSlack, Func<ImagePublisher> captureMqtt) {
+            this.profiles = profiles;
+            this.captureRenderer = captureRenderer;
+            this.captureDiscord = captureDiscord;
+            this.captureSlack = captureSlack;
+            this.captureMqtt = captureMqtt;
             workers = Task.WhenAll(
                 Run(images.Reader, (delivery, token) => StartUploads(delivery, token).Unwrap(), stopping.Token),
-                Run(metadata.Reader, (frame, token) => publishMqtt(frame, null, token), stopping.Token));
+                Run(metadata.Reader, (delivery, token) => delivery.Publish(delivery.Frame, null, token), stopping.Token));
         }
 
         // The save callback serializes admission so counting and queuing use the same order.
         public void Enqueue(ImageSavedEventArgs saved) {
             var config = GroundStation.GroundStationConfig;
+            var profile = profiles.ActiveProfile;
+            if (countingProfileId != profile.Id) {
+                counts.Clear();
+                countingProfileId = profile.Id;
+            }
             var type = saved.MetaData.Image.ImageType;
             var discord = DiscordWebhookEvents.WantsImage(type);
             var slack = SlackEvents.WantsImage(type);
@@ -71,11 +82,31 @@ namespace DaleGhent.NINA.GroundStation.Images {
             }
 
             var frame = new ImageData(saved);
-            if (mqttMetadataOnly) {
-                metadata.Writer.TryWrite(frame);
+            var mqttPublisher = mqtt ? Capture(captureMqtt) : null;
+            var discordPublisher = discord ? Capture(captureDiscord) : null;
+            var slackPublisher = slack ? Capture(captureSlack) : null;
+            var imagePublisher = mqttImage ? mqttPublisher : null;
+            var withImage = discordPublisher != null || slackPublisher != null || imagePublisher != null;
+            var renderer = withImage ? Capture(() => captureRenderer(profile)) : null;
+
+            // Profile selection installs a new profile instance. Discard a partial snapshot
+            // if selection overlapped the reads above. Workers use only captured settings.
+            if (!ReferenceEquals(profile, profiles.ActiveProfile)) return;
+            if (mqttMetadataOnly && mqttPublisher != null) {
+                metadata.Writer.TryWrite((frame, mqttPublisher));
             }
-            if (discord || slack || mqttImage) {
-                images.Writer.TryWrite(new Delivery(frame, discord, slack, mqttImage));
+            if (renderer != null) {
+                images.Writer.TryWrite(new Delivery(frame, renderer, discordPublisher, slackPublisher, imagePublisher));
+            }
+        }
+
+        // A malformed setting for one destination must not suppress the other deliveries.
+        private static T Capture<T>(Func<T> capture) where T : Delegate {
+            try {
+                return capture();
+            } catch (Exception ex) {
+                Logger.Error(ex);
+                return null;
             }
         }
 
@@ -83,13 +114,13 @@ namespace DaleGhent.NINA.GroundStation.Images {
 
         // End the render scope as soon as the publishers take ownership. The worker
         // awaits their combined task before it starts the next frame.
-        private async Task<Task> StartUploads(Delivery delivery, CancellationToken token) {
-            var image = await render(delivery.Frame, token);
+        private static async Task<Task> StartUploads(Delivery delivery, CancellationToken token) {
+            var image = await delivery.Render(delivery.Frame, token);
             token.ThrowIfCancellationRequested();
             return Task.WhenAll(
-                delivery.Discord ? postDiscord(delivery.Frame, image, token) : Task.CompletedTask,
-                delivery.Slack ? postSlack(delivery.Frame, image, token) : Task.CompletedTask,
-                delivery.Mqtt ? publishMqtt(delivery.Frame, image, token) : Task.CompletedTask);
+                delivery.Discord?.Invoke(delivery.Frame, image, token) ?? Task.CompletedTask,
+                delivery.Slack?.Invoke(delivery.Frame, image, token) ?? Task.CompletedTask,
+                delivery.Mqtt?.Invoke(delivery.Frame, image, token) ?? Task.CompletedTask);
         }
 
         private static async Task Run<T>(ChannelReader<T> reader, Func<T, CancellationToken, Task> process, CancellationToken token) {

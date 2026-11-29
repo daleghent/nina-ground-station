@@ -27,13 +27,15 @@ namespace DaleGhent.NINA.GroundStation.Slack {
             GroundStation.GroundStationConfig.SlackImageTypesSelected.Split(',').Contains(imageType) &&
             !string.IsNullOrEmpty(GroundStation.GroundStationConfig.SlackOAuthToken);
 
-        internal static async Task PostImageToSlack(ImageData imageData, EncodedImage image, CancellationToken token) {
-            var slack = new SlackClient();
+        internal static ImagePublisher CapturePublisher() {
+            var config = GroundStation.GroundStationConfig;
+            var oauthToken = config.SlackOAuthToken;
+            var channel = config.SlackImageEventChannel;
+            return (frame, image, token) => PostImageToSlack(frame, image, oauthToken, channel, token);
+        }
 
-            if (SlackClient.CommonValidations().Count > 1) {
-                return;
-            }
-
+        private static async Task PostImageToSlack(ImageData imageData, EncodedImage image, string oauthToken, Channel channel, CancellationToken token) {
+            var slack = new SlackClient(oauthToken);
             Logger.Trace("Posting image to Slack");
 
             var bodyText = new StringBuilder();
@@ -71,7 +73,7 @@ namespace DaleGhent.NINA.GroundStation.Slack {
             var slackImage = new SlackImage() {
                 Title = $"{Path.GetFileName(imageData.ImagePath)}",
                 BodyText = bodyText.ToString(),
-                Channel = GroundStation.GroundStationConfig.SlackImageEventChannel,
+                Channel = channel,
                 FileName = Path.ChangeExtension(Path.GetFileName(imageData.ImagePath), image.FileExtension),
             };
 
