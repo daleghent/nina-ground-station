@@ -21,63 +21,68 @@ using System.Threading.Tasks;
 namespace DaleGhent.NINA.GroundStation.Mqtt {
 
     public class LastWillAndTestament {
-        private readonly MqttClient lwtClient;
+        private readonly SemaphoreSlim lifecycle = new(1, 1);
+        private volatile MqttClient lwtClient;
         private readonly GroundStationConfig groundStationConfig;
 
         public LastWillAndTestament(GroundStationConfig groundStationOptions) {
-            this.groundStationConfig = groundStationOptions;
-
-            lwtClient = new MqttClient() {
-                Payload = Utilities.Utilities.ResolveTokens(groundStationOptions.MqttLwtBirthPayload),
-                LastWillTopic = groundStationOptions.MqttLwtTopic,
-                LastWillPayload = Utilities.Utilities.ResolveTokens(groundStationOptions.MqttLwtLastWillPayload),
-                Qos = groundStationOptions.MqttDefaultFailureQoSLevel,
-                Retain = groundStationOptions.MqttDefaultFailureRetain,
-            };
+            groundStationConfig = groundStationOptions;
         }
 
         public async Task StartLwtSession(CancellationToken ct) {
+            await lifecycle.WaitAsync(ct);
             try {
-                if (!groundStationConfig.MqttLwtEnabled || lwtClient.IsConnected) {
-                    return;
-                } else if (!lwtClient.IsConnected) {
-                    var clientOpts = lwtClient.Prepare();
+                if (!groundStationConfig.MqttLwtEnabled || lwtClient != null) return;
+                var topic = groundStationConfig.MqttLwtTopic;
+                var client = new MqttClient {
+                    Topic = topic,
+                    Payload = Utilities.Utilities.ResolveTokens(groundStationConfig.MqttLwtBirthPayload),
+                    LastWillTopic = topic,
+                    LastWillPayload = Utilities.Utilities.ResolveTokens(groundStationConfig.MqttLwtLastWillPayload),
+                    Qos = groundStationConfig.MqttDefaultFailureQoSLevel,
+                    Retain = groundStationConfig.MqttDefaultFailureRetain,
+                };
 
-                    await lwtClient.Connect(clientOpts, ct);
-                    var result = await lwtClient.Publish(ct);
-
+                try {
+                    await client.Connect(client.Prepare(), ct);
+                    var result = await client.Publish(ct);
                     if (result.ReasonCode != MqttClientPublishReasonCode.Success) {
-                        var errorMesg = $"Failed to publish LWT message to topic {groundStationConfig.MqttLwtTopic}: {result.ReasonString}";
+                        var errorMesg = $"Failed to publish LWT message to topic {topic}: {result.ReasonString}";
                         Logger.Error(errorMesg);
                         Notification.ShowError(errorMesg);
                     }
-
-                    Logger.Info($"Started MQTT LWT service. Sending to topic {groundStationConfig.MqttLwtTopic}");
+                    lwtClient = client;
+                    Logger.Info($"Started MQTT LWT service. Sending to topic {topic}");
+                } finally {
+                    if (lwtClient == null) await client.Disconnect(CancellationToken.None);
                 }
             } catch (Exception ex) {
                 Logger.Error($"Error starting MQTT LWT service: {ex.Message}");
-                return;
+            } finally {
+                lifecycle.Release();
             }
         }
 
         public async Task StopLwtSession(CancellationToken ct) {
+            await lifecycle.WaitAsync(ct);
             try {
-                if (!groundStationConfig.MqttLwtEnabled && !lwtClient.IsConnected) {
-                    return;
-                } else if (lwtClient.IsConnected) {
-                    lwtClient.Payload = Utilities.Utilities.ResolveTokens(groundStationConfig.MqttLwtClosePayload);
-
-                    await lwtClient.Publish(ct);
-                    await lwtClient.Disconnect(ct);
-
-                    Logger.Info($"Stopped MQTT LWT service");
+                var client = lwtClient;
+                if (client == null) return;
+                try {
+                    client.Payload = Utilities.Utilities.ResolveTokens(groundStationConfig.MqttLwtClosePayload);
+                    await client.Publish(ct);
+                } finally {
+                    lwtClient = null;
+                    await client.Disconnect(CancellationToken.None);
                 }
+                Logger.Info("Stopped MQTT LWT service");
             } catch (Exception ex) {
                 Logger.Error($"Error stopping MQTT LWT service: {ex.Message}");
-                return;
+            } finally {
+                lifecycle.Release();
             }
         }
 
-        public bool IsConnected => lwtClient.IsConnected;
+        public bool IsConnected => lwtClient?.IsConnected == true;
     }
 }
