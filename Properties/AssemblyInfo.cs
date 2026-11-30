@@ -18,8 +18,8 @@ using System.Runtime.InteropServices;
 
 // [MANDATORY] The assembly versioning
 //Should be incremented for each new release build of a plugin
-[assembly: AssemblyVersion("3.3.0.4")]
-[assembly: AssemblyFileVersion("3.3.0.4")]
+[assembly: AssemblyVersion("3.3.0.5")]
+[assembly: AssemblyFileVersion("3.3.0.5")]
 
 // [MANDATORY] The name of your plugin
 [assembly: AssemblyTitle("Ground Station")]
@@ -76,7 +76,7 @@ The provided instructions and triggers can be broken down in to two general cate
 * ntfy.sh — A simple, no-frills notification service that can send messages to a variety of platforms
 * Discord — Send messages to Discord channels using a webhook URL
 * Slack — Send messages to Slack channels via OAuth2 token authentication
-* Email — Send through SMTP, Gmail, Outlook.com, or Microsoft 365 using the active profile’s email settings
+* Email — Send through SMTP, Gmail, Outlook.com, or Microsoft 365 using the active profile's email settings
 * HTTP - Send a generic HTTP GET or POST request to a URL
 * IFTTT Webhooks — If This Then That. An easy to use configurable webhooks-based gateway to control a wide variety of messaging platforms and IoT devices. Taking full advantage requires an IFTTT Pro account
 * MQTT — Publish free-form payloads to a topic on a MQTT broker. Failures are published to a specified topic with information packaged in a JSON object
