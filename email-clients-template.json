@@ -1,0 +1,9 @@
+{
+  "Gmail": {
+    "ClientId": "YOUR_DESKTOP_CLIENT_ID.apps.googleusercontent.com",
+    "ClientSecret": "YOUR_GOOGLE_DESKTOP_CLIENT_SECRET"
+  },
+  "Outlook": {
+    "ClientId": "YOUR_ENTRA_APPLICATION_CLIENT_ID"
+  }
+}

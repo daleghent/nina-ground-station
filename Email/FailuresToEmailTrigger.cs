@@ -13,7 +13,6 @@
 using DaleGhent.NINA.GroundStation.Email;
 using DaleGhent.NINA.GroundStation.MetadataClient;
 using DaleGhent.NINA.GroundStation.Utilities;
-using MimeKit;
 using Newtonsoft.Json;
 using NINA.Core.Enum;
 using NINA.Core.Model;
@@ -40,11 +39,12 @@ namespace DaleGhent.NINA.GroundStation.FailuresToEmailTrigger {
     [Export(typeof(ISequenceTrigger))]
     [JsonObject(MemberSerialization.OptIn)]
     public class FailuresToEmailTrigger : SequenceTrigger, IValidatable, IDisposable {
-        private readonly EmailCommon email;
         private string recipient;
 
         private ISequenceRootContainer failureHook;
-        private readonly BackgroundQueueWorker<SequenceEntityFailureEventArgs> queueWorker;
+        private sealed record QueuedFailure(SequenceEntityFailureEventArgs Event, EmailDeliverySettings Settings,
+            string Recipient, string SubjectTemplate, string BodyTemplate);
+        private readonly BackgroundQueueWorker<QueuedFailure> queueWorker;
 
         private readonly ICameraMediator cameraMediator;
         private readonly IDomeMediator domeMediator;
@@ -90,8 +90,7 @@ namespace DaleGhent.NINA.GroundStation.FailuresToEmailTrigger {
                 guiderMediator, rotatorMediator, safetyMonitorMediator, switchMediator,
                 telescopeMediator, weatherDataMediator);
 
-            queueWorker = new BackgroundQueueWorker<SequenceEntityFailureEventArgs>(WorkerFn);
-            email = new EmailCommon();
+            queueWorker = new BackgroundQueueWorker<QueuedFailure>(WorkerFn);
 
             Recipient = GroundStation.GroundStationConfig.SmtpDefaultRecipients;
         }
@@ -186,16 +185,18 @@ namespace DaleGhent.NINA.GroundStation.FailuresToEmailTrigger {
             }
 
             Logger.Debug($"{this.Name} received FailureEvent from {arg2.Entity.Name}");
-            await queueWorker.Enqueue(arg2);
+            var settings = GroundStation.GroundStationConfig.CaptureFailureEmailSettings();
+            await queueWorker.Enqueue(new QueuedFailure(arg2, settings.Delivery, Recipient, settings.Subject, settings.Body));
         }
 
-        private async Task WorkerFn(SequenceEntityFailureEventArgs item, CancellationToken token) {
+        private async Task WorkerFn(QueuedFailure failure, CancellationToken token) {
+            var item = failure.Event;
             var failedItem = FailedItem.FromEntity(item.Entity, item.Exception);
 
-            Logger.Info($"{this.Name}: Sending message to [{Recipient}] because {failedItem.Name} failed");
+            Logger.Info($"{this.Name}: Sending message to [{failure.Recipient}] because {failedItem.Name} failed");
 
-            var subject = Utilities.Utilities.ResolveTokens(GroundStation.GroundStationConfig.EmailFailureSubjectText, item.Entity, metadata);
-            var body = Utilities.Utilities.ResolveTokens(GroundStation.GroundStationConfig.EmailFailureBodyText, item.Entity, metadata);
+            var subject = Utilities.Utilities.ResolveTokens(failure.SubjectTemplate, item.Entity, metadata);
+            var body = Utilities.Utilities.ResolveTokens(failure.BodyTemplate, item.Entity, metadata);
 
             subject = Utilities.Utilities.ResolveFailureTokens(subject, failedItem);
             body = Utilities.Utilities.ResolveFailureTokens(body, failedItem);
@@ -203,24 +204,11 @@ namespace DaleGhent.NINA.GroundStation.FailuresToEmailTrigger {
             subject = Utilities.ExpressionUtilities.ExpandForEntity(subject, SymbolBroker, item.Entity);
             body = Utilities.ExpressionUtilities.ExpandForEntity(body, SymbolBroker, item.Entity);
 
-            var attempts = 3; // Todo: Make it configurable?
-
-            for (int i = 0; i < attempts; i++) {
-                try {
-                    var message = new MimeMessage();
-                    message.From.Add(MailboxAddress.Parse(GroundStation.GroundStationConfig.SmtpFromAddress));
-                    message.To.AddRange(InternetAddressList.Parse(Recipient));
-                    message.Subject = subject;
-                    message.Body = new TextPart("plain") { Text = body };
-
-                    var newCts = new CancellationTokenSource();
-                    using (token.Register(() => newCts.CancelAfter(TimeSpan.FromSeconds(Utilities.Utilities.cancelTimeout)))) {
-                        await EmailCommon.SendEmail(message, newCts.Token);
-                        break;
-                    }
-                } catch (Exception ex) {
-                    Logger.Error($"Failed to send message. Attempt {i + 1}/{attempts}", ex);
-                }
+            try {
+                await EmailCommon.SendNotificationAsync(failure.Settings, failure.Recipient, subject, body, token, smtpConnectAttempts: 3);
+            } catch (OperationCanceledException) when (!token.IsCancellationRequested) {
+                // A provider timeout ends this send. Only worker cancellation should stop the queue.
+                throw new TimeoutException($"{failure.Settings.Provider} timed out sending the failure notification.");
             }
         }
 
@@ -243,10 +231,6 @@ namespace DaleGhent.NINA.GroundStation.FailuresToEmailTrigger {
 
             if (string.IsNullOrEmpty(Recipient)) {
                 i.Add("Email recipient is missing");
-            }
-
-            if (string.IsNullOrEmpty(GroundStation.GroundStationConfig.SmtpFromAddress)) {
-                i.Add("Email from address is missing");
             }
 
             if (i != Issues) {

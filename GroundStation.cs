@@ -15,6 +15,7 @@ using DaleGhent.NINA.GroundStation.Images;
 using DaleGhent.NINA.GroundStation.Mqtt;
 using DaleGhent.NINA.GroundStation.Utilities;
 using NINA.Core.Utility;
+using NINA.Core.Utility.Notification;
 using NINA.Image.Interfaces;
 using NINA.Plugin.Interfaces;
 using NINA.Plugin;
@@ -34,6 +35,8 @@ namespace DaleGhent.NINA.GroundStation {
         private readonly IProfileService profileService;
         private readonly IImageSaveMediator imageSaveMediator;
         private readonly IImageDataFactory imageDataFactory;
+        private readonly CancellationTokenSource shutdown = new();
+        private Task emailSessionCheck = Task.CompletedTask;
 
 
         [ImportingConstructor]
@@ -61,6 +64,9 @@ namespace DaleGhent.NINA.GroundStation {
         public static GroundStationConfig GroundStationConfig { get; private set; }
 
         public override async Task Initialize() {
+            emailSessionCheck = GroundStationConfig.CheckEmailSessionAtStartupAsync(
+                (settings, ct) => settings.GetAccessTokenAsync(forceRefresh: true, ct),
+                message => Notification.ShowExternalError(message, "Ground Station Email"), shutdown.Token);
             await lwtSession.StartLwtSession(CancellationToken.None);
 
             imageEventHandler.Start();
@@ -74,6 +80,9 @@ namespace DaleGhent.NINA.GroundStation {
         }
 
         public override async Task Teardown() {
+            shutdown.Cancel();
+            await emailSessionCheck;
+            shutdown.Dispose();
             await imageEventHandler.StopAsync();
             GroundStationConfig.Dispose();
 

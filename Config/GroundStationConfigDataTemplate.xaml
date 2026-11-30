@@ -9,6 +9,7 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:email="clr-namespace:DaleGhent.NINA.GroundStation.Email"
     xmlns:gslogic="clr-namespace:DaleGhent.NINA.GroundStation.Controls"
     xmlns:local="clr-namespace:DaleGhent.NINA.GroundStation.Config"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
@@ -20,6 +21,7 @@
     xmlns:xceed="http://schemas.xceed.com/wpf/xaml/toolkit"
     mc:Ignorable="d">
 
+    <BooleanToVisibilityConverter x:Key="EmailVisibility" />
     <DataTemplate x:Key="Ground_Station_Config">
         <TabControl
             Height="Auto"
@@ -343,7 +345,31 @@
 
             <TabItem Name="Email" Header="Email">
                 <StackPanel Margin="0,10,0,5" Orientation="Vertical">
-                    <StackPanel Margin="0,0,0,5" Orientation="Horizontal">
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
+                        <TextBlock Width="110" VerticalAlignment="Center" Text="Email provider" />
+                        <ComboBox Width="200" Margin="5,0,0,0" SelectedValuePath="Tag" SelectedValue="{Binding EmailProvider}">
+                            <ComboBoxItem Tag="{x:Static email:EmailProvider.SMTP}" Content="SMTP" />
+                            <ComboBoxItem Tag="{x:Static email:EmailProvider.Gmail}" Content="Gmail" />
+                            <ComboBoxItem Tag="{x:Static email:EmailProvider.Outlook}" Content="Outlook / Microsoft 365" />
+                        </ComboBox>
+                    </StackPanel>
+                    <StackPanel Visibility="{Binding ShowEmailAccount, Converter={StaticResource EmailVisibility}}">
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
+                            <TextBlock Width="110" VerticalAlignment="Center" Text="Account" />
+                            <TextBlock Margin="5,0,10,0" VerticalAlignment="Center" Text="{Binding EmailAccountStatus}" />
+                            <Button Padding="8,2" Content=" Connect… " Command="{Binding ConnectEmailAccountCommand}" />
+                            <Button Margin="5,0,0,0" Padding="8,2" Content=" Cancel " Command="{Binding ConnectEmailAccountCancelCommand}"
+                                    Visibility="{Binding ConnectEmailAccountCommand.IsRunning, Converter={StaticResource EmailVisibility}}" />
+                            <Button Margin="5,0,0,0" Padding="8,2" Content=" Disconnect " Command="{Binding DisconnectEmailAccountCommand}"
+                                    IsEnabled="{Binding HasEmailAccount}" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,5" Visibility="{Binding ShowOutlookSender, Converter={StaticResource EmailVisibility}}">
+                            <TextBlock Width="110" VerticalAlignment="Center" Text="Expected sender" />
+                            <TextBlock Margin="5,0,0,0" VerticalAlignment="Center" Text="{Binding OutlookExpectedSender}"
+                                       ToolTip="Shows the primary address reported at sign-in when available. Outlook chooses the sender for each message." />
+                        </StackPanel>
+                    </StackPanel>
+                    <StackPanel Margin="0,0,0,5" Orientation="Horizontal" Visibility="{Binding ShowSmtp, Converter={StaticResource EmailVisibility}}">
                         <TextBlock
                             Width="110"
                             HorizontalAlignment="Right"
@@ -381,7 +407,7 @@
                         </TextBox>
                     </StackPanel>
 
-                    <StackPanel Margin="0,0,0,5" Orientation="Horizontal">
+                    <StackPanel Margin="0,0,0,5" Orientation="Horizontal" Visibility="{Binding ShowSmtp, Converter={StaticResource EmailVisibility}}">
                         <TextBlock
                             Width="110"
                             HorizontalAlignment="Right"
@@ -400,7 +426,7 @@
                         </TextBox>
                     </StackPanel>
 
-                    <StackPanel Margin="0,0,0,5" Orientation="Horizontal">
+                    <StackPanel Margin="0,0,0,5" Orientation="Horizontal" Visibility="{Binding ShowSmtp, Converter={StaticResource EmailVisibility}}">
                         <TextBlock
                             Width="110"
                             HorizontalAlignment="Right"
@@ -419,7 +445,7 @@
                         </TextBox>
                     </StackPanel>
 
-                    <StackPanel Margin="0,0,0,5" Orientation="Horizontal">
+                    <StackPanel Margin="0,0,0,5" Orientation="Horizontal" Visibility="{Binding ShowSmtp, Converter={StaticResource EmailVisibility}}">
                         <TextBlock
                             Width="110"
                             HorizontalAlignment="Right"
@@ -438,7 +464,7 @@
                         </TextBox>
                     </StackPanel>
 
-                    <StackPanel Margin="0,0,0,15" Orientation="Horizontal">
+                    <StackPanel Margin="0,0,0,15" Orientation="Horizontal" Visibility="{Binding ShowSmtp, Converter={StaticResource EmailVisibility}}">
                         <TextBlock
                             Width="110"
                             HorizontalAlignment="Right"

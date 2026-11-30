@@ -14,7 +14,6 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using DaleGhent.NINA.GroundStation.Email;
 using DaleGhent.NINA.GroundStation.MetadataClient;
-using MimeKit;
 using Newtonsoft.Json;
 using NINA.Core.Model;
 using NINA.Core.Utility;
@@ -39,7 +38,6 @@ namespace DaleGhent.NINA.GroundStation.SendToEmail {
     [Export(typeof(ISequenceItem))]
     [JsonObject(MemberSerialization.OptIn)]
     public partial class SendToEmail : SequenceItem, IValidatable {
-        private readonly EmailCommon email;
         private string recipient;
         private string subject = string.Empty;
         private string body = string.Empty;
@@ -92,11 +90,9 @@ namespace DaleGhent.NINA.GroundStation.SendToEmail {
                 guiderMediator, rotatorMediator, safetyMonitorMediator, switchMediator,
                 telescopeMediator, weatherDataMediator);
 
-            email = new EmailCommon();
         }
 
         public SendToEmail() {
-            email = new EmailCommon();
             Recipient = GroundStation.GroundStationConfig.SmtpDefaultRecipients;
         }
 
@@ -186,13 +182,10 @@ namespace DaleGhent.NINA.GroundStation.SendToEmail {
         }
 
         public override async Task Execute(IProgress<ApplicationStatus> progress, CancellationToken ct) {
-            var message = new MimeMessage();
-            message.From.Add(MailboxAddress.Parse(GroundStation.GroundStationConfig.SmtpFromAddress));
-            message.To.AddRange(InternetAddressList.Parse(Recipient));
-            message.Subject = Utilities.ExpressionUtilities.Expand(Utilities.Utilities.ResolveTokens(Subject, this, metadata), SymbolBroker, this);
-            message.Body = new TextPart("plain") { Text = Utilities.ExpressionUtilities.Expand(Utilities.Utilities.ResolveTokens(Body, this, metadata), SymbolBroker, this) };
-
-            await EmailCommon.SendEmail(message, ct);
+            var settings = GroundStation.GroundStationConfig.CaptureEmailSettings();
+            var subject = Utilities.ExpressionUtilities.Expand(Utilities.Utilities.ResolveTokens(Subject, this, metadata), SymbolBroker, this);
+            var body = Utilities.ExpressionUtilities.Expand(Utilities.Utilities.ResolveTokens(Body, this, metadata), SymbolBroker, this);
+            await EmailCommon.SendNotificationAsync(settings, Recipient, subject, body, ct);
         }
 
         public IList<string> Issues { get; set; } = new ObservableCollection<string>();
@@ -202,10 +195,6 @@ namespace DaleGhent.NINA.GroundStation.SendToEmail {
 
             if (string.IsNullOrEmpty(Recipient)) {
                 i.Add("Email recipient is missing");
-            }
-
-            if (string.IsNullOrEmpty(GroundStation.GroundStationConfig.SmtpFromAddress)) {
-                i.Add("Email from address is missing");
             }
 
             if (string.IsNullOrEmpty(Subject)) {

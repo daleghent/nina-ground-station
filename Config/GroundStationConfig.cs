@@ -65,6 +65,7 @@ namespace DaleGhent.NINA.GroundStation.Config {
         }
 
         public void Dispose() {
+            ConnectEmailAccountCommand.Cancel();
             profileService.ProfileChanged -= ProfileService_ProfileChanged;
             GC.SuppressFinalize(this);
         }
@@ -1024,27 +1025,29 @@ namespace DaleGhent.NINA.GroundStation.Config {
         }
 
         [RelayCommand]
-        private static async Task<bool> EmailTest(object arg) {
+        private static Task<bool> EmailTest(object arg) {
             var send = new SendToEmail.SendToEmail() {
                 Subject = $"Ground Station {GroundStation.GetVersion()} email test",
-                Body = "Receiving this email means that your existing SMTP settings appear to work!",
-                Attempts = 1
+                Body = "Ground Station sent this test using the email provider selected in your NINA profile."
             };
+            return RunEmailTestAsync(send, Notification.ShowSuccess, message => Notification.ShowExternalError(message, "Email Error"));
+        }
 
-            if (send.Validate()) {
-                await send.Run(default, default);
-            } else {
-                Notification.ShowExternalError($"Failed to send email:{Environment.NewLine}{string.Join(Environment.NewLine, send.Issues)}", "Email Error");
+        internal static async Task<bool> RunEmailTestAsync(SendToEmail.SendToEmail send, Action<string> showSuccess, Action<string> showError) {
+            try {
+                if (!send.Validate()) {
+                    showError(string.Join(Environment.NewLine, send.Issues));
+                    return false;
+                }
+                await send.Execute(default, CancellationToken.None);
+            } catch (Exception ex) {
+                Logger.Error("Ground Station test email failed.", ex);
+                showError($"Test email failed. {ex.Message}");
                 return false;
             }
 
-            if (send.Status == SequenceEntityStatus.FINISHED) {
-                Notification.ShowSuccess("Email sent");
-                return true;
-            } else {
-                // Something bad happened further down and should have produced an error notification. (runtime exception)
-                return false;
-            }
+            showSuccess("Test email submitted");
+            return true;
         }
 
         [RelayCommand]
@@ -1269,6 +1272,7 @@ namespace DaleGhent.NINA.GroundStation.Config {
         }
 
         private void ProfileService_ProfileChanged(object sender, EventArgs e) {
+            ConnectEmailAccountCommand.Cancel();
             RaiseAllPropertiesChanged();
         }
 

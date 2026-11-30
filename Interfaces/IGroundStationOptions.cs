@@ -40,7 +40,8 @@ namespace DaleGhent.NINA.GroundStation.Interfaces {
         public Priority[] PushoverPriorities { get; }
         public NotificationSound[] PushoverNotificationSounds { get; }
 
-        // SMTP options
+        // Email options
+        public Email.EmailProvider EmailProvider { get; set; }
         public string SmtpFromAddress { get; set; }
         public string SmtpDefaultRecipients { get; set; }
         public string SmtpHostName { get; set; }

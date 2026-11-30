@@ -47,27 +47,42 @@ jobs:
       - name: Build .NET Assemblies
         run: |
           dotnet restore
-          dotnet build "${{ env.PLUGIN_SLN_NAME }}.sln" -c Release -p:PostBuildEvent= -p:Version=${{ github.ref_name }} -o ./bin/Release
+          dotnet build "${{ env.PLUGIN_SLN_NAME }}.sln" -c Release -p:DeployLocalPlugin=false -p:Version=${{ github.ref_name }} -o ./bin/Release
 
+
+      - name: Generate email client registrations
+        env:
+          GMAIL_CLIENT_ID: ${{ secrets.GMAIL_CLIENT_ID }}
+          GMAIL_DESKTOP_CLIENT_SECRET: ${{ secrets.GMAIL_DESKTOP_CLIENT_SECRET }}
+          OUTLOOK_CLIENT_ID: ${{ secrets.OUTLOOK_CLIENT_ID }}
+        shell: pwsh
+        run: |
+          $clients = @{}
+          if ($env:GMAIL_CLIENT_ID) {
+            $clients.Gmail = @{ ClientId = $env:GMAIL_CLIENT_ID; ClientSecret = $env:GMAIL_DESKTOP_CLIENT_SECRET }
+          }
+          if ($env:OUTLOOK_CLIENT_ID) {
+            $clients.Outlook = @{ ClientId = $env:OUTLOOK_CLIENT_ID }
+          }
+          if ($clients.Count -gt 0) {
+            $clients | ConvertTo-Json | Set-Content -LiteralPath "packages/$env:PLUGIN_NAME/email-clients.json" -Encoding utf8
+          }
 
       # Add all necessary files that the plugin needs to the packages folder - basically all items that are normally in your post build event on your local builds
       - name: Prepare package
         run: |
+          dotnet msbuild "Ground Station.csproj" -t:CopyEmailDependencies -p:Configuration=Release "-p:OutDir=$pwd/bin/Release/" "-p:EmailDependencyDestination=$pwd/packages/${{ env.PLUGIN_NAME }}"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item "bin/Release/${{ env.PLUGIN_DLL_NAME }}.dll" "packages/${{ env.PLUGIN_NAME }}/${{ env.PLUGIN_DLL_NAME }}.dll" -Force
           Copy-Item "bin/Release/${{ env.PLUGIN_DLL_NAME }}.pdb" "packages/${{ env.PLUGIN_NAME }}/${{ env.PLUGIN_DLL_NAME }}.pdb" -Force          
           Copy-Item "bin/Release/runtimes\win\lib\net10.0\System.Speech.dll" "packages/${{ env.PLUGIN_NAME }}/System.Speech.dll" -Force
-          Copy-Item "bin/Release/MailKit.dll" "packages/${{ env.PLUGIN_NAME }}/MailKit.dll" -Force
-          Copy-Item "bin/Release/MimeKit.dll" "packages/${{ env.PLUGIN_NAME }}/MimeKit.dll" -Force
-          Copy-Item "bin/Release/BouncyCastle.Cryptography.dll" "packages/${{ env.PLUGIN_NAME }}/BouncyCastle.Cryptography.dll" -Force
           Copy-Item "bin/Release/Telegram.Bot.dll" "packages/${{ env.PLUGIN_NAME }}/Telegram.Bot.dll" -Force
           Copy-Item "bin/Release/MQTTnet.dll" "packages/${{ env.PLUGIN_NAME }}/MQTTnet.dll" -Force
-          Copy-Item "bin/Release/NAudio.dll" "packages/${{ env.PLUGIN_NAME }}/NAudio.dll" -Force
-          Copy-Item "bin/Release/NAudio.Asio.dll" "packages/${{ env.PLUGIN_NAME }}/NAudio.Asio.dll" -Force
+          Copy-Item "bin/Release/System.Numerics.Tensors.dll" "packages/${{ env.PLUGIN_NAME }}/System.Numerics.Tensors.dll" -Force
           Copy-Item "bin/Release/NAudio.Core.dll" "packages/${{ env.PLUGIN_NAME }}/NAudio.Core.dll" -Force
           Copy-Item "bin/Release/NAudio.dll" "packages/${{ env.PLUGIN_NAME }}/NAudio.dll" -Force
           Copy-Item "bin/Release/NAudio.Midi.dll" "packages/${{ env.PLUGIN_NAME }}/NAudio.Midi.dll" -Force
           Copy-Item "bin/Release/NAudio.Wasapi.dll" "packages/${{ env.PLUGIN_NAME }}/NAudio.Wasapi.dll" -Force
-          Copy-Item "bin/Release/NAudio.WinForms.dll" "packages/${{ env.PLUGIN_NAME }}/NAudio.WinForms.dll" -Force
           Copy-Item "bin/Release/NAudio.WinMM.dll" "packages/${{ env.PLUGIN_NAME }}/NAudio.WinMM.dll" -Force
           Copy-Item "bin/Release/Discord.Net.Core.dll" "packages/${{ env.PLUGIN_NAME }}/Discord.Net.Core.dll" -Force
           Copy-Item "bin/Release/Discord.Net.Rest.dll" "packages/${{ env.PLUGIN_NAME }}/Discord.Net.Rest.dll" -Force

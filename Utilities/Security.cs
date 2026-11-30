@@ -18,6 +18,8 @@ namespace DaleGhent.NINA.GroundStation.Utilities {
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Interoperability", "CA1416:Validate platform compatibility", Justification = "NINA is currently Windows-only")]
     public class Security {
+        internal static byte[] Protect(byte[] data) => ProtectedData.Protect(data, null, DataProtectionScope.CurrentUser);
+        internal static byte[] Unprotect(byte[] data) => ProtectedData.Unprotect(data, null, DataProtectionScope.CurrentUser);
 
         public static string Encrypt(string secret) {
             if (string.IsNullOrEmpty(secret)) {
@@ -25,7 +27,7 @@ namespace DaleGhent.NINA.GroundStation.Utilities {
             }
 
             byte[] secretBytes = Encoding.UTF8.GetBytes(secret);
-            byte[] cipherBytes = ProtectedData.Protect(secretBytes, null, DataProtectionScope.CurrentUser);
+            byte[] cipherBytes = Protect(secretBytes);
 
             return Convert.ToBase64String(cipherBytes);
         }
@@ -37,7 +39,7 @@ namespace DaleGhent.NINA.GroundStation.Utilities {
 
             try {
                 byte[] cipherBytes = Convert.FromBase64String(cipher);
-                byte[] passwordBytes = ProtectedData.Unprotect(cipherBytes, null, DataProtectionScope.CurrentUser);
+                byte[] passwordBytes = Unprotect(cipherBytes);
 
                 return Encoding.UTF8.GetString(passwordBytes);
             } catch {
